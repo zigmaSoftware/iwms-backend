@@ -232,6 +232,7 @@ MODULE_RESOURCE_ALLOWLIST = {
         "WasteCollection",
         "VehicleBreakdown",
         "TripDelayReport",
+        "TripWeighment",
         "TripRetripRequest",
         "StaffNotification",
         # No screen of its own: granted through the static route map (writes)

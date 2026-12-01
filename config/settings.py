@@ -282,6 +282,12 @@ AUTH_USER_MODEL = "app.User"
 
 MY_API_KEY = os.getenv("MY_API_KEY", "abc123")
 ORS_API_KEY = os.getenv("ORS_API_KEY", "")
+
+# Google Gemini — weighbridge slip OCR (app/services/weighbridge_ocr_service.py)
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+# Tried in order when the main model is busy, times out or is retired.
+GEMINI_FALLBACK_MODELS = os.getenv("GEMINI_FALLBACK_MODELS", "gemini-3.7-flash,gemini-3.5-flash-lite,gemini-flash-lite-latest")
 ORS_OPTIMIZATION_URL = os.getenv(
     "ORS_OPTIMIZATION_URL",
     "https://api.openrouteservice.org/optimization",

@@ -309,11 +309,9 @@ class BinCollectionEventSerializer(TenancyReadSerializerMixin, serializers.Model
             "status",
             getattr(self.instance, "status", BinCollectionEvent.STATUS_COLLECTED),
         )
-        weight = attrs.get("collected_weight_kg", getattr(self.instance, "collected_weight_kg", None))
-        if status_value == BinCollectionEvent.STATUS_COLLECTED and weight in (None, ""):
-            raise serializers.ValidationError(
-                {"collected_weight_kg": "Collected weight is required when status is Collected."}
-            )
+        # Collected weight is optional even for Collected: secondary bins are
+        # usually weighed later at a weighbridge, and the Weighbridge
+        # Weighment Entry (trip_weighment_service) writes the bin's share.
         if status_value in {BinCollectionEvent.STATUS_NOT_COLLECTED, BinCollectionEvent.STATUS_COLLECT_LATER}:
             attrs["collected_weight_kg"] = None
 

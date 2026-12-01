@@ -29,7 +29,7 @@ CUSTOMER_WASTE_TYPES = ["Mixed Waste"]
 
 # Sourced verbatim from customer_creation_template_final.xlsx (132 rows,
 # all Noida / Gamma-01 / Ward B individual houses). (customer_name,
-# building_no, sqft) — every other column in that file was blank.
+# building_no, sqm) — every other column in that file was blank.
 NOIDA_CUSTOMER_DATA = [
     ("GAMMA-01B3RES", "3", "350.00"),
     ("GAMMA-01B4RES", "4", "350.00"),
@@ -225,7 +225,7 @@ class NoidaCustomerImportSeeder(BaseSeeder):
             self.log("Required waste types missing — skipping.")
             return
 
-        authoritative_names = {name for name, _building, _sqft in NOIDA_CUSTOMER_DATA}
+        authoritative_names = {name for name, _building, _sqm in NOIDA_CUSTOMER_DATA}
 
         stale_qs = CustomerCreation.objects.filter(
             company_id=company.unique_id,
@@ -242,14 +242,14 @@ class NoidaCustomerImportSeeder(BaseSeeder):
 
         created_count = 0
         updated_count = 0
-        for customer_name, building_no, sqft in NOIDA_CUSTOMER_DATA:
+        for customer_name, building_no, sqm in NOIDA_CUSTOMER_DATA:
             customer, created = CustomerCreation.objects.update_or_create(
                 company_id=company.unique_id,
                 project_id=project.unique_id,
                 customer_name=customer_name,
                 defaults={
                     "building_no": building_no,
-                    "sqft": sqft,
+                    "sqm": sqm,
                     "ward_id": ward.unique_id,
                     "zone_id": zone.unique_id,
                     "city_id": city.unique_id,

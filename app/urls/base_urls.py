@@ -138,6 +138,7 @@ from ..viewsets.reports.complaint_reports.complaints_report_viewset import Compl
 from ..viewsets.reports.operations_reports.trip_first_collection_delay_viewset import TripFirstCollectionDelayReportViewSet
 from ..viewsets.core_modules.daily_operations.vehicle_breakdown_viewset import VehicleBreakdownViewSet
 from ..viewsets.core_modules.daily_operations.trip_delay_report_viewset import TripDelayReportViewSet
+from ..viewsets.core_modules.daily_operations.trip_weighment_viewset import TripWeighmentViewSet
 from ..viewsets.core_modules.daily_operations.trip_retrip_viewset import TripRetripRequestViewSet
 
 # Audits
@@ -370,6 +371,7 @@ router.register_group("schedule-operations", "daily-trip-logs", DailyTripLogView
 router.register_group("schedule-operations", "wastecollections", WasteCollectionViewSet)
 router.register_group("schedule-operations", "vehicle-breakdowns", VehicleBreakdownViewSet)
 router.register_group("schedule-operations", "trip-delay-reports", TripDelayReportViewSet)
+router.register_group("schedule-operations", "trip-weighments", TripWeighmentViewSet)
 router.register_group("schedule-operations", "retrip-requests", TripRetripRequestViewSet)
 
 # ============================================================

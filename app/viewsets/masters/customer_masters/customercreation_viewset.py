@@ -422,16 +422,16 @@ class CustomerCreationViewSet(AuditViewSetMixin, CompanyScopedViewSet):
                     project=project,
                 )
 
-                # ✅ Only House No (building_no) and Sqft are mandatory for bulk upload.
+                # ✅ Only House No (building_no) and Sq.m are mandatory for bulk upload.
                 building_no = clean(row.get("building_no"))
-                sqft = clean(row.get("sqft"))
+                sqm = clean(row.get("sqm"))
 
                 if not building_no:
                     errors.append({"row": index, "error": "House No (building_no) is required"})
                     continue
 
-                if not sqft:
-                    errors.append({"row": index, "error": "Sqft is required"})
+                if not sqm:
+                    errors.append({"row": index, "error": "Sq.m is required"})
                     continue
 
                 # A misspelt or unknown waste type used to be dropped silently,
@@ -455,7 +455,7 @@ class CustomerCreationViewSet(AuditViewSetMixin, CompanyScopedViewSet):
                     "contact_no": clean(row.get("contact_no")),
 
                     "building_no": building_no,
-                    "sqft": sqft,
+                    "sqm": sqm,
                     "street": clean(row.get("street")),
                     "area": clean(row.get("area")),
 
