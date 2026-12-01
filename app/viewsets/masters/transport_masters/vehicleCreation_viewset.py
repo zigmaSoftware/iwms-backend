@@ -183,6 +183,14 @@ class VehicleCreationViewSet(AuditViewSetMixin,CompanyScopedViewSet):
         serializer = VehicleDocumentHistorySerializer(queryset, many=True)
         return Response(serializer.data)
 
+    @action(detail=True, methods=["get"], url_path="maintenance-history")
+    def maintenance_history(self, request, unique_id=None):
+        """How many times spare parts were issued/returned and services done for this vehicle."""
+        from app.services.vehicle_maintenance_history import vehicle_maintenance_history
+
+        vehicle = self.get_object()
+        return Response(vehicle_maintenance_history(vehicle, request))
+
     # -------------------------------------------------------------
     # Bulk vehicle creation helpers
     # -------------------------------------------------------------
