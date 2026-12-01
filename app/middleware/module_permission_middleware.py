@@ -272,6 +272,7 @@ MODULE_RESOURCE_ALLOWLIST = {
         "DailyWasteComparison",
         "MonthlyWasteComparisonReport",
         "ComplaintsReport",
+        "TripFirstCollectionDelayReport",
     },
     # Admin Dashboard is granted by the dashboard/admin-dashboard screen. The
     # dashboard/superadmin-dashboard screen is superadmin-only: its route is

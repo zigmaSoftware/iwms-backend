@@ -214,6 +214,9 @@ SCREEN_DEPENDENCIES = {
     ("reports", "complaints-report"): {
         "lookups": ("masters/zones", "masters/wards"),
     },
+    ("reports", "trip-first-collection-delay"): {
+        "lookups": ("masters/zones",),
+    },
 
     # ---------------- user dashboard ----------------
     # Read-only pages over other screens' data: a dashboard grant reads it
@@ -243,6 +246,35 @@ SCREEN_DEPENDENCIES = {
             "reports/monthly-waste-comparison",
             "masters/panchayat",
             "masters/zones",
+        ),
+    },
+    # ---------------- spare parts ----------------
+    # Category -> item -> purchase -> issue/return; each form picks from the
+    # step before it. Read-only: adding a category still needs its own screen.
+    ("transport-masters", "spare-items"): {
+        "lookups": ("transport-masters/spare-categories",),
+    },
+    # Purchase form: category -> item dropdowns; Stock Summary's category filter.
+    ("transport-masters", "spare-stocks"): {
+        "lookups": (
+            "transport-masters/spare-categories",
+            "transport-masters/spare-items",
+        ),
+    },
+    # Issue/return form: item and vehicle dropdowns, and the "Available
+    # stock" figure from spare-stocks/summary/.
+    ("transport-masters", "spare-issues"): {
+        "lookups": (
+            "transport-masters/spare-items",
+            "transport-masters/vehicle-creation",
+            "transport-masters/spare-stocks",
+        ),
+    },
+    # Service form: vehicle and tyre/battery item dropdowns.
+    ("transport-masters", "vehicle-services"): {
+        "lookups": (
+            "transport-masters/vehicle-creation",
+            "transport-masters/spare-items",
         ),
     },
     # Weighbridge Log: flags entries whose vehicle is not in the vehicle

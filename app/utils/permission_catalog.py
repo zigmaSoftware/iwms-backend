@@ -224,6 +224,11 @@ SECTIONS = (
             screen("vehicle-type", "Vehicle Type"),
             screen("vehicle-creation", "Vehicle Creation"),
             screen("fuels", "Fuel"),
+            screen("spare-categories", "Spare Category"),
+            screen("spare-items", "Spare Item"),
+            screen("spare-stocks", "Spare Stock"),
+            screen("spare-issues", "Spare Issue / Return"),
+            screen("vehicle-services", "Vehicle Service"),
         )),
         module("customers", "Customer Masters", (
             screen("customercreations", "Customer Creation"),
@@ -317,6 +322,11 @@ SECTIONS = (
             screen("monthly-waste-comparison", "Monthly Waste Comparison"),
             # Shown in the sidebar under Complaint Management.
             screen("complaints-report", "Complaints Report"),
+            # Attendance punch / trip start -> first collection durations.
+            screen(
+                "trip-first-collection-delay", "Trip First Collection Delay",
+                actions=("view",),
+            ),
         )),
         # GPS pages served by an external tracker: no backend routes.
         module("fleet-reports", "Fleet & Reports", (

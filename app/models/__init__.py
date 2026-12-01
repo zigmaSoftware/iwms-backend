@@ -167,6 +167,11 @@ from .core_modules.attendance.attendance_new import AttendanceNew
 # ============================================================
 from .masters.transport_masters.vehicleTypeCreation import VehicleTypeCreation
 from .masters.transport_masters.vehicleCreation import VehicleCreation, VehicleDocumentHistory
+from .masters.transport_masters.spare_category import SpareCategory
+from .masters.transport_masters.spare_item import SpareItem
+from .masters.transport_masters.spare_stock import SpareStock
+from .masters.transport_masters.spare_issue import SpareIssue
+from .masters.transport_masters.vehicle_service import VehicleService
 from .core_modules.schedule_setup.trip_plan import TripPlan
 from .core_modules.schedule_setup.trip_plan_vehicle_substitution import TripPlanVehicleSubstitution
 from .core_modules.schedule_setup.trip_plan_collection_point import TripPlanCollectionPoint
