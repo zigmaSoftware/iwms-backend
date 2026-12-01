@@ -175,7 +175,9 @@ class BinCollectionEventViewSet(BulkUploadMixin, AuditViewSetMixin, CompanyScope
 
         event_status = getattr(event, "status", BinCollectionEvent.STATUS_COLLECTED)
         if event_status == BinCollectionEvent.STATUS_COLLECTED:
-            trip_cp.collected_weight_kg = event.collected_weight_kg or 0
+            # Left empty (not 0) when no weight was entered: the bin is then
+            # still waiting for a weighbridge weighment to fill it in.
+            trip_cp.collected_weight_kg = event.collected_weight_kg
             if event.collection_date and event.collection_time:
                 trip_cp.collected_at = timezone.make_aware(
                     datetime.combine(event.collection_date, event.collection_time)

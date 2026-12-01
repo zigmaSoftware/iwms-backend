@@ -282,6 +282,8 @@ SECTIONS = (
                 routes=("bin-collection-events", "operator-mobile/scan-bin"),
             ),
             screen("daily-trip-logs", "Daily Trip Logs"),
+            # Weighbridge readings split over a trip's secondary bins.
+            screen("trip-weighments", "Weighbridge Weighment Entry"),
             screen("wastecollections", "Household Collections"),
             screen("vehicle-breakdowns", "Vehicle Breakdown"),
             screen("trip-delay-reports", "Trip Delays"),

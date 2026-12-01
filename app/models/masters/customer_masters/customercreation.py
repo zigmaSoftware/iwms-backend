@@ -26,19 +26,19 @@ def generate_apartment_id():
 
 
 # Bulk waste generator auto-detection thresholds
-BULK_WASTE_SQFT_THRESHOLD = Decimal("20000")
+BULK_WASTE_SQM_THRESHOLD = Decimal("20000")
 BULK_WASTE_WATER_LPD_THRESHOLD = Decimal("40000")
 BULK_WASTE_COLLECTION_KG_THRESHOLD = Decimal("100")
 
 
-def exceeds_bulk_waste_threshold(sqft, water_consumption_lpd, waste_collection_kg_per_day):
+def exceeds_bulk_waste_threshold(sqm, water_consumption_lpd, waste_collection_kg_per_day):
     def exceeds(value, threshold):
         if value is None:
             return False
         return Decimal(str(value)) > threshold
 
     return (
-        exceeds(sqft, BULK_WASTE_SQFT_THRESHOLD)
+        exceeds(sqm, BULK_WASTE_SQM_THRESHOLD)
         or exceeds(water_consumption_lpd, BULK_WASTE_WATER_LPD_THRESHOLD)
         or exceeds(
             waste_collection_kg_per_day,
@@ -129,7 +129,7 @@ class CustomerCreation(BaseMaster):
 
     panchayat_id = models.CharField(max_length=30, null=True, blank=True, db_index=True)
 
-    sqft = models.DecimalField(
+    sqm = models.DecimalField(
         max_digits=10,
         decimal_places=2,
         null=True,
@@ -356,7 +356,7 @@ class CustomerCreation(BaseMaster):
         # client-side convenience rule so imports and API clients cannot
         # bypass it.
         if exceeds_bulk_waste_threshold(
-            self.sqft, self.water_consumption_lpd, self.waste_collection_kg_per_day
+            self.sqm, self.water_consumption_lpd, self.waste_collection_kg_per_day
         ):
             self.is_bulkwaste_generator = True
             if kwargs.get("update_fields") is not None:
