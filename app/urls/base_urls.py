@@ -140,6 +140,7 @@ from ..viewsets.core_modules.daily_operations.vehicle_breakdown_viewset import V
 from ..viewsets.core_modules.daily_operations.trip_delay_report_viewset import TripDelayReportViewSet
 from ..viewsets.core_modules.daily_operations.trip_weighment_viewset import TripWeighmentViewSet
 from ..viewsets.core_modules.daily_operations.trip_retrip_viewset import TripRetripRequestViewSet
+from ..viewsets.core_modules.daily_operations.trip_extra_collection_viewset import TripExtraCollectionRequestViewSet
 
 # Audits
 from ..viewsets.superadmin.audits.login_audit_viewset import LoginAuditViewSet
@@ -373,6 +374,8 @@ router.register_group("schedule-operations", "vehicle-breakdowns", VehicleBreakd
 router.register_group("schedule-operations", "trip-delay-reports", TripDelayReportViewSet)
 router.register_group("schedule-operations", "trip-weighments", TripWeighmentViewSet)
 router.register_group("schedule-operations", "retrip-requests", TripRetripRequestViewSet)
+# Reviewed under the Re-Trip Requests grant (see permission_catalog.py).
+router.register_group("schedule-operations", "extra-collection-requests", TripExtraCollectionRequestViewSet)
 
 # ============================================================
 # GROUP: REPORTS (moved out of the legacy "schedule-masters" group,

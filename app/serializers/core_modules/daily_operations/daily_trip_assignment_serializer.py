@@ -998,6 +998,14 @@ class DailyTripAssignmentSerializer(TenancyReadSerializerMixin, serializers.Mode
                     trip_assignment_id=assignment.unique_id,
                     is_deleted=False,
                 ).first()
+                if instance is None and DailyTripCollectionPoint.objects.filter(
+                    unique_id=unique_id,
+                    trip_assignment_id=assignment.unique_id,
+                    is_deleted=True,
+                ).exists():
+                    # Removed meanwhile (e.g. handed to another crew by extra
+                    # collection) while this form was open: don't recreate it.
+                    continue
             if not instance:
                 collection_point_id = item.get("collection_point_id")
                 if not collection_point_id:

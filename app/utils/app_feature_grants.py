@@ -234,6 +234,9 @@ ROLE_SCREEN_TEMPLATES = {
             # status while a supervisor decides it, but never approves/
             # rejects/creates one directly — that's all via retrip_service.
             "retrip-requests": ["view"],
+            # Raises its own extra-collection request (spare room after the
+            # last stop) and follows the supervisor's answer.
+            "extra-collection-requests": ["view", "add"],
         },
         "attendance": {
             "attendance": ["view", "add", "edit"],
@@ -263,6 +266,7 @@ ROLE_SCREEN_TEMPLATES = {
             # Mark-as-read is a POST -> "add", not "edit".
             "staff-notifications": ["view", "add", "edit"],
             "retrip-requests": ["view"],
+            "extra-collection-requests": ["view", "add"],
         },
         "attendance": {
             "attendance": ["view", "add", "edit"],
@@ -304,6 +308,9 @@ ROLE_SCREEN_TEMPLATES = {
             # Reviews Re-Trip requests via approve/reject. The endpoint is a
             # POST transport-wise, but semantically edits the request status.
             "retrip-requests": ["view", "edit"],
+            # Assigns nearby stops to (or declines) a crew with spare room,
+            # and can raise a request on a crew's behalf.
+            "extra-collection-requests": ["view", "add", "edit"],
         },
         "attendance": {
             "attendance": ["view", "add", "edit"],

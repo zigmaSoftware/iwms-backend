@@ -493,13 +493,10 @@ class DailyTripAssignment(BaseMaster):
         # A missed stop is operationally resolved for the day but contributes
         # zero weight. "Skipped"/collect-later remains unresolved. Mirrors
         # TN_Iwms's DailyTripAssignment.mark_completed_if_all_cps_collected.
-        from app.models.core_modules.daily_operations.daily_trip_collection_point import DailyTripCollectionPoint
-        if children.exclude(
-            status__in=[
-                DailyTripCollectionPoint.STATUS_COLLECTED,
-                DailyTripCollectionPoint.STATUS_MISSED,
-            ]
-        ).exists():
+        # A stop carried to another trip (Re-Trip, breakdown, or an extra
+        # collection handing it to another crew) is that trip's work now, so
+        # it must not hold this one open — same rule as End Trip.
+        if self.pending_bin_stops().exists():
             return False
         # Combined trips also carry household stops — those must be done too.
         if self.pending_household_stops().exists():
