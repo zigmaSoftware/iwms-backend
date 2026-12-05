@@ -132,8 +132,13 @@ class DashboardSummaryViewSet(ViewSet):
 
         project = None
         if company and project_id_param:
+            # `company` is a Company row for the platform super admin and a
+            # plain company id for company users; Project.company_id holds the
+            # id, so compare by id (comparing to the row never matched and the
+            # project filter was silently dropped for super admins).
+            company_key = getattr(company, "unique_id", company)
             project = Project.objects.filter(
-                unique_id=project_id_param, company_id=company
+                unique_id=project_id_param, company_id=company_key
             ).first()
 
         return company, project, ward_id, panchayat_id, zone_id, date_str

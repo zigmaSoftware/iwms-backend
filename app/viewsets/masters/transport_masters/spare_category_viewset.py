@@ -14,6 +14,7 @@ class SpareCategoryViewSet(AuditViewSetMixin, CompanyScopedViewSet):
     serializer_class = SpareCategorySerializer
     lookup_field = "unique_id"
     filter_backends = [ModelFieldQueryFilter, ModelFieldSearchFilter, SerializerOrderingFilter]
+    search_fields = ["category_name", "unit"]
     pagination_class = LimitOffsetWithPage
     ordering_fields = ["category_name", "unit", "is_active"]
     AUDIT_MODULE = "transport-masters"
