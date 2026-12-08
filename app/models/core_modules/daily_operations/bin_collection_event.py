@@ -67,8 +67,16 @@ class BinCollectionEvent(BaseMaster):
 
     driver_latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
     driver_longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    # The "before" photo of the bin: taken at the scan, before it is emptied
+    # (and the evidence photo when the bin is Not Collected / Collect Later).
     status_evidence_image = models.ImageField(
         upload_to="bin_status_evidence/%Y/%m/%d/", null=True, blank=True
+    )
+    # The "after" photo of the emptied bin, as proof of collection. Only kept
+    # for Collected events, and optional so older operator-app builds that
+    # do not send it still work.
+    after_image = models.ImageField(
+        upload_to="bin_collection_after/%Y/%m/%d/", null=True, blank=True
     )
     notes = models.TextField(null=True, blank=True)
     

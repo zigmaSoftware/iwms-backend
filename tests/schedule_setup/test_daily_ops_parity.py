@@ -375,19 +375,18 @@ class TestDailyTripHouseholdCollectionStatus:
 
 @pytest.mark.django_db
 class TestBinCollectionEventGeoAndStatus:
-    def test_gps_coordinates_are_required_for_a_manual_event(self):
+    def test_gps_coordinates_are_optional_for_a_manual_event(self):
         serializer = BinCollectionEventSerializer(
             instance=BinCollectionEvent(status=BinCollectionEvent.STATUS_COLLECTED),
             partial=True,
         )
 
+        # Without a trip the event is still invalid, but not for missing GPS.
         with pytest.raises(ValidationError) as error:
             serializer.validate({})
 
-        assert error.value.detail == {
-            "driver_latitude": "Capture latitude is required.",
-            "driver_longitude": "Capture longitude is required.",
-        }
+        assert "driver_latitude" not in error.value.detail
+        assert "driver_longitude" not in error.value.detail
 
     @pytest.mark.parametrize(
         ("field", "value"),
@@ -404,9 +403,11 @@ class TestBinCollectionEventGeoAndStatus:
 
         assert "must be between" in str(error.value)
 
-    def test_gps_location_outside_collection_point_geofence_is_rejected(
+    def test_gps_location_far_from_collection_point_is_accepted(
         self, assignment, collection_point, bin_obj,
     ):
+        # The 10 m collection radius was removed: the captured GPS location is
+        # recorded as-is, however far it is from the collection point.
         stop = DailyTripCollectionPoint.objects.create(
             trip_assignment_id=assignment.unique_id,
             collection_point_id=collection_point.unique_id,
@@ -414,17 +415,16 @@ class TestBinCollectionEventGeoAndStatus:
         )
         serializer = BinCollectionEventSerializer()
 
-        with pytest.raises(ValidationError) as error:
-            serializer.validate({
-                "trip_assignment_id": assignment.unique_id,
-                "trip_collection_point_id": stop.unique_id,
-                "bin_id": bin_obj.unique_id,
-                # About 111 m north of this collection point (limit: 10 m).
-                "driver_latitude": Decimal("13.083700"),
-                "driver_longitude": Decimal("80.270700"),
-            })
+        attrs = serializer.validate({
+            "trip_assignment_id": assignment.unique_id,
+            "trip_collection_point_id": stop.unique_id,
+            "bin_id": bin_obj.unique_id,
+            # About 111 m north of this collection point.
+            "driver_latitude": Decimal("13.083700"),
+            "driver_longitude": Decimal("80.270700"),
+        })
 
-        assert "within 10 m" in str(error.value.detail["driver_latitude"])
+        assert attrs["driver_latitude"] == Decimal("13.083700")
 
     def test_geo_copied_from_trip_assignment(
         self, assignment, collection_point, bin_obj, waste_type_obj, ward, zone, panchayat,
