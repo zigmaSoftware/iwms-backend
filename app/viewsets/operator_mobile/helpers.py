@@ -328,6 +328,10 @@ def validate_bin_against_assignment(
         .first()
     )
     if not trip_cp:
+        raise_if_moved_away(
+            assignment, DailyTripCollectionPoint,
+            collection_point_id=cp_id, bin_id=bin_obj.unique_id,
+        )
         raise OperatorFlowError(
             "CP_NOT_IN_TRIP",
             "This bin is not part of your assigned collection points.",
@@ -342,6 +346,22 @@ def validate_bin_against_assignment(
     raise_if_stop_unwritable(assignment, trip_cp)
 
     return trip_cp
+
+
+def raise_if_moved_away(assignment, model, **lookup):
+    """A stop extra collection handed to another crew is soft-deleted on this
+    trip. Before answering "not on your trip", say what actually happened."""
+    moved = (
+        model.objects.filter(
+            trip_assignment_id=assignment.unique_id, is_deleted=True, **lookup
+        )
+        .exclude(carried_to_assignment__isnull=True)
+        .exclude(carried_to_assignment="")
+        .order_by("-updated_at")
+        .first()
+    )
+    if moved is not None:
+        raise_if_stop_unwritable(assignment, moved)
 
 
 def raise_if_stop_unwritable(assignment, stop):
@@ -362,10 +382,20 @@ def raise_if_stop_unwritable(assignment, stop):
             http_status=409,
         )
     if stop.carried_to_assignment:
+        # Re-Trip / breakdown continuations keep this crew; an extra
+        # collection hands the stop to another crew's trip instead.
+        target = DailyTripAssignment.objects.filter(
+            unique_id=stop.carried_to_assignment
+        ).only("staff_template_id").first()
+        same_crew = target is None or target.staff_template_id == assignment.staff_template_id
+        message = (
+            f"This stop moved to your next trip ({stop.carried_to_assignment}). "
+            if same_crew
+            else "This stop was assigned to another crew. You do not need to collect it. "
+        )
         raise OperatorFlowError(
             "STOP_CARRIED_OVER",
-            f"This stop moved to your next trip ({stop.carried_to_assignment}). "
-            "Refresh your trip list.",
+            message + "Refresh your trip list.",
             http_status=409,
         )
 
@@ -704,6 +734,9 @@ def validate_customer_against_assignment(customer, assignment):
         .first()
     )
     if stop is None:
+        raise_if_moved_away(
+            assignment, DailyTripHouseholdCollection, customer_id=customer.unique_id,
+        )
         _raise_if_customer_belongs_to_locked_trip(customer, assignment)
         raise OperatorFlowError(
             "CUSTOMER_NOT_IN_TRIP",

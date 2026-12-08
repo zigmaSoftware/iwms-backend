@@ -13,7 +13,7 @@ from app.services.spare_inventory import (
     stock_status,
 )
 from app.utils.audit_mixin import AuditViewSetMixin
-from app.utils.filters import ModelFieldQueryFilter, ModelFieldSearchFilter, SerializerOrderingFilter
+from app.utils.filters import ModelFieldQueryFilter, ModelFieldSearchFilter, SerializerOrderingFilter, ids_matching
 from app.utils.pagination import LimitOffsetWithPage
 from app.viewsets.superadmin_masters.company_scoped_viewset import CompanyScopedViewSet
 
@@ -23,10 +23,15 @@ class SpareStockViewSet(SpareInventoryGuardMixin, AuditViewSetMixin, CompanyScop
     serializer_class = SpareStockSerializer
     lookup_field = "unique_id"
     filter_backends = [ModelFieldQueryFilter, ModelFieldSearchFilter, SerializerOrderingFilter]
+    search_fields = ["supplier", "remarks"]
     pagination_class = LimitOffsetWithPage
     ordering_fields = ["received_date", "received_quantity", "unit_price", "is_active"]
     AUDIT_MODULE = "transport-masters"
     AUDIT_ENDPOINT = "spare-stocks"
+
+    def related_search_q(self, term):
+        # Spare item name/code shown in the list live on the item table.
+        return Q(item_id__in=ids_matching(SpareItem, term, "item_name", "item_code"))
 
     # Purchases add stock; reducing or removing one must not leave issued
     # quantities uncovered (see app/services/spare_inventory.py).

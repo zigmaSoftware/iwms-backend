@@ -184,6 +184,7 @@ from .core_modules.daily_operations.vehicle_breakdown import VehicleBreakdown
 from .core_modules.daily_operations.trip_delay_report import TripDelayReport
 from .core_modules.daily_operations.trip_weighment import TripWeighment, TripWeighmentAllocation
 from .core_modules.daily_operations.trip_retrip_request import TripRetripRequest
+from .core_modules.daily_operations.trip_extra_collection_request import TripExtraCollectionRequest
 from .core_modules.schedule_setup.collection_point import Collection_point
 from .core_modules.daily_operations.route_detour_waypoint import RouteDetourWaypoint
 from .core_modules.daily_operations.daily_trip_static_route import DailyTripStaticRoute
@@ -319,6 +320,7 @@ __all__ = [
     "BinCollectionEvent",
     "VehicleBreakdown",
     "TripRetripRequest",
+    "TripExtraCollectionRequest",
     "Collection_point",
     "RouteDetourWaypoint",
     "DailyTripStaticRoute",

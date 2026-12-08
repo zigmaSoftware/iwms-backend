@@ -232,6 +232,10 @@ class DailyTripAssignmentViewSet(BulkUploadMixin, AuditViewSetMixin, CompanyScop
             )
             qs = qs.filter(unique_id__in=exception_ids)
 
+        # One exact assignment (e.g. opened from a "Trip assigned" notification).
+        if params.get("unique_id"):
+            qs = qs.filter(unique_id=params["unique_id"])
+
         if trip_date:
             qs = qs.filter(trip_date=trip_date)
 

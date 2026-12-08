@@ -78,6 +78,33 @@ class ModelFieldSearchFilter(SearchFilter):
             if isinstance(field, (models.CharField, models.TextField))
         ]
 
+    def filter_queryset(self, request, queryset, view):
+        """
+        A view may define ``related_search_q(term) -> Q`` to also match names
+        that live on other tables (e.g. a vehicle number behind a plain
+        ``vehicle_id`` column). A row is kept if it matches its own text
+        fields OR that extra condition.
+        """
+        related = getattr(view, "related_search_q", None)
+        term = (request.query_params.get(self.search_param) or "").strip()
+        own_matches = super().filter_queryset(request, queryset, view)
+        if not related or not term:
+            return own_matches
+        return queryset.filter(
+            models.Q(pk__in=own_matches.values("pk")) | related(term)
+        )
+
 
 class SerializerOrderingFilter(OrderingFilter):
     """DRF ordering with serializer fields as the safe default allow-list."""
+
+
+def ids_matching(model, term, *fields, id_field="unique_id"):
+    """Subquery of ``model`` ids whose ``fields`` contain ``term`` (case-insensitive)."""
+    condition = models.Q()
+    for field in fields:
+        condition |= models.Q(**{f"{field}__icontains": term})
+    queryset = model.objects.filter(condition)
+    if any(f.name == "is_deleted" for f in model._meta.concrete_fields):
+        queryset = queryset.filter(is_deleted=False)
+    return queryset.values(id_field)

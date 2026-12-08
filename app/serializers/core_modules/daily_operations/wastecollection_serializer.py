@@ -1,5 +1,3 @@
-from math import asin, cos, radians, sin, sqrt
-
 from rest_framework import serializers
 from app.serializers.company_projects.tenancy import TenancyReadSerializerMixin
 from app.models.core_modules.daily_operations.wastecollection import WasteCollection
@@ -79,7 +77,6 @@ class CustomerField(serializers.Field):
 
 
 class WasteCollectionSerializer(TenancyReadSerializerMixin, serializers.ModelSerializer):
-    MAX_COLLECTION_DISTANCE_METERS = 10
     # `customer` is now a read-only @property on the model (looked up from the
     # plain `customer_id` CharField), so writes target `customer_id` directly.
     customer = CustomerField(
@@ -275,22 +272,6 @@ class WasteCollectionSerializer(TenancyReadSerializerMixin, serializers.ModelSer
         panchayat = related(customer, "panchayat") if customer else None
         return panchayat.panchayat_name if panchayat else None
 
-    @staticmethod
-    def _distance_in_meters(from_latitude, from_longitude, to_latitude, to_longitude):
-        """Great-circle distance using the haversine formula."""
-        earth_radius_m = 6_371_000
-        latitude_delta = radians(float(to_latitude) - float(from_latitude))
-        longitude_delta = radians(float(to_longitude) - float(from_longitude))
-        origin_latitude = radians(float(from_latitude))
-        destination_latitude = radians(float(to_latitude))
-        haversine = (
-            sin(latitude_delta / 2) ** 2
-            + cos(origin_latitude)
-            * cos(destination_latitude)
-            * sin(longitude_delta / 2) ** 2
-        )
-        return 2 * earth_radius_m * asin(sqrt(haversine))
-
     def validate(self, attrs):
         attrs = super().validate(attrs)
         assignment_id = attrs.get("trip_assignment_id")
@@ -322,54 +303,15 @@ class WasteCollectionSerializer(TenancyReadSerializerMixin, serializers.ModelSer
         if not customer:
             raise serializers.ValidationError({"customer": "A valid customer is required."})
 
-        # Without QR customers are count-only placeholders with no address or
-        # coordinates, so collection lat/long and the distance check don't apply.
-        if getattr(customer, "is_without_qr", False):
-            if latitude is not None and not -90 <= float(latitude) <= 90:
-                raise serializers.ValidationError(
-                    {"latitude": "Collection latitude must be between -90 and 90."}
-                )
-            if longitude is not None and not -180 <= float(longitude) <= 180:
-                raise serializers.ValidationError(
-                    {"longitude": "Collection longitude must be between -180 and 180."}
-                )
-            return attrs
-
-        errors = {}
-        if latitude is None:
-            errors["latitude"] = "Collection latitude is required when marking a collection as Collected."
-        if longitude is None:
-            errors["longitude"] = "Collection longitude is required when marking a collection as Collected."
-        if errors:
-            raise serializers.ValidationError(errors)
-
-        if not -90 <= float(latitude) <= 90:
+        # Collection lat/long is optional; when given it must be a valid
+        # coordinate.
+        if latitude is not None and not -90 <= float(latitude) <= 90:
             raise serializers.ValidationError(
                 {"latitude": "Collection latitude must be between -90 and 90."}
             )
-        if not -180 <= float(longitude) <= 180:
+        if longitude is not None and not -180 <= float(longitude) <= 180:
             raise serializers.ValidationError(
                 {"longitude": "Collection longitude must be between -180 and 180."}
             )
 
-        try:
-            customer_latitude = float(customer.latitude)
-            customer_longitude = float(customer.longitude)
-        except (TypeError, ValueError):
-            raise serializers.ValidationError(
-                {"customer": "The selected customer does not have valid latitude and longitude."}
-            )
-
-        distance = self._distance_in_meters(
-            customer_latitude, customer_longitude, latitude, longitude
-        )
-        if distance > self.MAX_COLLECTION_DISTANCE_METERS:
-            raise serializers.ValidationError(
-                {
-                    "latitude": (
-                        f"Collection location is {distance:.1f} m from the customer. "
-                        f"It must be within {self.MAX_COLLECTION_DISTANCE_METERS} m."
-                    )
-                }
-            )
         return attrs

@@ -110,6 +110,29 @@ def test_nearby_then_plant_is_cumulative(company, project):
 
 
 @pytest.mark.django_db
+def test_two_nearby_weighments_deduct_previous_load(company, project):
+    """10-stop trip: nearby weighbridge after stops 1–2, again after 3–5.
+    The 2nd reading includes stops 1–2 (vehicle not unloaded), so their
+    weight is deducted and only the rest is split over stops 3–5."""
+    trip = _trip(company, project)
+    t0 = timezone.now()
+    s1, s2 = _bin(trip, 1), _bin(trip, 2)
+    first = _weigh(trip, at=t0, net_weight_kg="400", trip_collection_point_ids=[s1.unique_id, s2.unique_id])
+    assert first.allocated_weight_kg == Decimal("400.00")
+
+    s3, s4, s5 = _bin(trip, 3), _bin(trip, 4), _bin(trip, 5)
+    state = weighing_state(trip)
+    # Stops 1–2 are not offered again; 6–10 are not collected yet.
+    assert [p["trip_collection_point_id"] for p in state["pending_bins"]] == [s3.unique_id, s4.unique_id, s5.unique_id]
+
+    second = _weigh(trip, at=t0 + timedelta(hours=1), net_weight_kg="1000",
+                    trip_collection_point_ids=[s3.unique_id, s4.unique_id, s5.unique_id])
+    assert second.previous_net_weight_kg == Decimal("400.00")
+    assert second.allocated_weight_kg == Decimal("600.00")  # 1000 − 400
+    assert _weights(s1, s2, s3, s4, s5) == [Decimal("200.00")] * 5
+
+
+@pytest.mark.django_db
 def test_unloaded_vehicle_does_not_subtract_previous(company, project):
     trip = _trip(company, project)
     a, b = _bin(trip, 1), _bin(trip, 2)
