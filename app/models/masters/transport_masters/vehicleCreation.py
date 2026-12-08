@@ -69,6 +69,11 @@ class VehicleCreation(BaseMaster):
     fuel_tank_capacity = models.DecimalField(
         max_digits=10, decimal_places=2, null=True, blank=True
     )
+    # Empty-vehicle weight on a weighbridge. Prefills the tare in the
+    # Weighbridge Weighment Entry form (trip_weighment_service.weighing_state).
+    tare_weight_kg = models.DecimalField(
+        max_digits=10, decimal_places=2, null=True, blank=True
+    )
     rc_expiry_date = models.DateField(blank=True, null=True)
     rc_upload = models.FileField(
         upload_to=vehicle_rc_upload_path, null=True, blank=True

@@ -664,6 +664,60 @@ def daily_series(scope):
 
 # ---------------------------------------------------------------- leaders
 
+def top_crews(logs, limit=10):
+    """Crews ranked by collected weight. A crew is the set of people who
+    actually ran the trip (driver, operator and extra operators of the trip
+    log), so a stand-in crew counts as its own crew. Each row names its
+    members and the staff / alternative staff template it ran under most."""
+    totals = defaultdict(lambda: {"trips": 0, "kg": Decimal("0"), "templates": Counter()})
+    rows = logs.values_list(
+        "driver_id", "operator_id", "extra_operator_ids",
+        "staff_template_id", "alt_staff_template_id",
+        "collected_weight_kg", "household_collected_weight_kg",
+    )
+    for driver, operator, extras, template, alt_template, bin_kg, household_kg in rows:
+        extra_ids = sorted({x.strip() for x in (extras or "").split(",") if x.strip()} - {driver, operator})
+        members = tuple(
+            (sid, role)
+            for sid, role in ((driver, "driver"), (operator, "operator"), *((x, "helper") for x in extra_ids))
+            if sid
+        )
+        if not members:
+            continue
+        row = totals[members]
+        row["trips"] += 1
+        row["kg"] += (bin_kg or 0) + (household_kg or 0)
+        used = alt_template or template
+        if used:
+            row["templates"][(used, bool(alt_template))] += 1
+
+    top = sorted(totals.items(), key=lambda item: item[1]["kg"], reverse=True)[:limit]
+    staff_ids = {sid for members, _ in top for sid, _role in members}
+    names = dict(
+        StaffcreationOfficeDetails.objects.filter(staff_unique_id__in=staff_ids)
+        .values_list("staff_unique_id", "employee_name")
+    )
+    template_ids = {t for _, v in top for (t, alt) in v["templates"] if not alt}
+    alt_ids = {t for _, v in top for (t, alt) in v["templates"] if alt}
+    codes = {t.unique_id: t.display_code for t in StaffTemplate.objects.filter(unique_id__in=template_ids)}
+    codes.update({t.unique_id: t.display_code for t in AlternativeStaffTemplate.objects.filter(unique_id__in=alt_ids)})
+
+    out = []
+    for members, v in top:
+        main = v["templates"].most_common(1)
+        template, alternative = main[0][0] if main else (None, False)
+        out.append({
+            "id": "|".join(sid for sid, _role in members),
+            "name": " & ".join(names.get(sid, sid) for sid, _role in members),
+            "code": codes.get(template) if template else None,
+            "alternative": alternative,
+            "members": [{"id": sid, "name": names.get(sid, sid), "role": role} for sid, role in members],
+            "trips": v["trips"],
+            "kg": kg(v["kg"]),
+        })
+    return out
+
+
 def top_performers(scope, limit=10):
     """Top vehicles, drivers, PLBs and wards by collected weight."""
     logs = scoped(
@@ -692,6 +746,8 @@ def top_performers(scope, limit=10):
         StaffcreationOfficeDetails.objects.filter(staff_unique_id__in=[k for k, _ in drivers])
         .values_list("staff_unique_id", "employee_name")
     )
+
+    crews = top_crews(logs, limit)
 
     plbs = (
         bin_events_qs(scope).filter(status=BinCollectionEvent.STATUS_COLLECTED)
@@ -723,6 +779,7 @@ def top_performers(scope, limit=10):
             {"id": key, "name": driver_names.get(key, key), "trips": v["trips"], "kg": kg(v["kg"])}
             for key, v in drivers
         ],
+        "crews": crews,
         "plbs": [
             {"id": r["panchayat_id"], "name": plb_names.get(r["panchayat_id"], r["panchayat_id"]),
              "collections": r["n"], "kg": kg(r["v"])}

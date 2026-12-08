@@ -45,7 +45,7 @@ BULK_WITHOUT_QR_FIELDS = {
     "pincode",
     "latitude",
     "longitude",
-    "sqft",
+    "sqm",
     "water_consumption_lpd",
     "waste_collection_kg_per_day",
     "id_proof_type",
@@ -208,11 +208,11 @@ class CustomerCreationSerializer(TenancyReadSerializerMixin, serializers.ModelSe
     area = serializers.CharField(required=False, allow_null=True, allow_blank=True)
 
     # Not required at the field level: Without QR customers have no
-    # building_no / sqft. validate() still enforces both for With QR.
+    # building_no / sqm. validate() still enforces both for With QR.
     building_no = serializers.CharField(
         required=False, allow_null=True, allow_blank=True
     )
-    sqft = serializers.DecimalField(
+    sqm = serializers.DecimalField(
         max_digits=10, decimal_places=2, required=False, allow_null=True
     )
 
@@ -256,7 +256,7 @@ class CustomerCreationSerializer(TenancyReadSerializerMixin, serializers.ModelSe
             "pincode",
             "latitude",
             "longitude",
-            "sqft",
+            "sqm",
             "water_consumption_lpd",
             "waste_collection_kg_per_day",
             "id_proof_type",
@@ -441,9 +441,9 @@ class CustomerCreationSerializer(TenancyReadSerializerMixin, serializers.ModelSe
             if not building_no:
                 raise serializers.ValidationError({"building_no": "Building/House number is required."})
 
-            sqft = attrs.get("sqft", getattr(instance, "sqft", None))
-            if sqft is None:
-                raise serializers.ValidationError({"sqft": "Sqft is required."})
+            sqm = attrs.get("sqm", getattr(instance, "sqm", None))
+            if sqm is None:
+                raise serializers.ValidationError({"sqm": "Sq.m is required."})
 
         # property_id/sub_property_id in attrs are plain unique_id strings
         # (NameOrUniqueIdField resolves to the slug, not the instance, since

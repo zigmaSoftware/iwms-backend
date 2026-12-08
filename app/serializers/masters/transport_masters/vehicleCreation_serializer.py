@@ -93,6 +93,7 @@ class VehicleCreationSerializer(serializers.ModelSerializer):
             "vehicle_condition",
             "operational_status",
             "fuel_tank_capacity",
+            "tare_weight_kg",
             "rc_expiry_date",
             "rc_upload",
             "vehicle_insurance_file",

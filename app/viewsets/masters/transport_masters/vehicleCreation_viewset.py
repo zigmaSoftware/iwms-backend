@@ -362,6 +362,7 @@ class VehicleCreationViewSet(AuditViewSetMixin,CompanyScopedViewSet):
                 "insurance_expiry_date": row.get("insurance_expiry_date") or None,
                 "vehicle_condition": condition_value or None,
                 "fuel_tank_capacity": row.get("fuel_tank_capacity") or None,
+                "tare_weight_kg": row.get("tare_weight_kg") or None,
             }
             is_active_value = (row.get("is_active") or "").strip().lower()
             if is_active_value:

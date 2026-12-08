@@ -46,6 +46,9 @@ class ScanBinRequestSerializer(serializers.Serializer):
         allow_null=True,
     )
     evidence_image = EvidenceImageField(required=False, allow_null=True)
+    # evidence_image is the "before" photo of the bin. after_image is the
+    # optional photo of the emptied bin, only kept on a collect.
+    after_image = EvidenceImageField(required=False, allow_null=True)
 
     def validate(self, attrs):
         action = attrs.get("action") or self.ACTION_COLLECT
@@ -72,6 +75,8 @@ class ScanBinRequestSerializer(serializers.Serializer):
                 errors["longitude"] = "Capture longitude is required."
             if errors:
                 raise serializers.ValidationError(errors)
+        if action != self.ACTION_COLLECT:
+            attrs.pop("after_image", None)
         attrs["action"] = action
         attrs["status_reason"] = reason or None
         return attrs

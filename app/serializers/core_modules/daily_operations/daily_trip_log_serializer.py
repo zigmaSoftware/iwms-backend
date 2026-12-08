@@ -375,7 +375,7 @@ class DailyTripLogSerializer(TenancyReadSerializerMixin, serializers.ModelSerial
         return result
 
     def get_collection_points(self, obj):
-        from django.db.models import Sum
+        from django.db.models import Q, Sum
         from app.models.core_modules.daily_operations.bin_collection_event import BinCollectionEvent
 
         assignment = self._assignment(obj)
@@ -412,7 +412,10 @@ class DailyTripLogSerializer(TenancyReadSerializerMixin, serializers.ModelSerial
                     trip_collection_point_id__in=stop_ids,
                     is_deleted=False,
                 )
-                .exclude(status_evidence_image="")
+                .filter(
+                    (Q(status_evidence_image__isnull=False) & ~Q(status_evidence_image=""))
+                    | (Q(after_image__isnull=False) & ~Q(after_image=""))
+                )
                 .order_by("trip_collection_point_id", "-created_at")
             )
             evidence_waste_type_names = dict(
@@ -423,15 +426,26 @@ class DailyTripLogSerializer(TenancyReadSerializerMixin, serializers.ModelSerial
             for event in evidence_events:
                 if event.trip_collection_point_id in evidence_by_stop:
                     continue
-                url = absolute_image_url(self, event.status_evidence_image)
-                if url:
-                    evidence_by_stop[event.trip_collection_point_id] = [{
-                        "url": url,
-                        "trip_collection_point_id": event.trip_collection_point_id,
-                        "bin_collection_event_id": event.unique_id,
-                        "waste_type_name": evidence_waste_type_names.get(event.waste_type_id),
-                        "image_type": "status_evidence",
-                    }]
+                # On a Collected event the status evidence photo is the bin's
+                # "before" photo and after_image the emptied bin; otherwise
+                # it is the Not Collected / Collect Later evidence.
+                collected = event.status == BinCollectionEvent.STATUS_COLLECTED
+                images = []
+                for field, image_type in (
+                    (event.status_evidence_image, "before" if collected else "status_evidence"),
+                    (event.after_image if collected else None, "after"),
+                ):
+                    url = absolute_image_url(self, field)
+                    if url:
+                        images.append({
+                            "url": url,
+                            "trip_collection_point_id": event.trip_collection_point_id,
+                            "bin_collection_event_id": event.unique_id,
+                            "waste_type_name": evidence_waste_type_names.get(event.waste_type_id),
+                            "image_type": image_type,
+                        })
+                if images:
+                    evidence_by_stop[event.trip_collection_point_id] = images
         return [
             {
                 "unique_id": related(tcp, "collection_point").unique_id,
@@ -448,10 +462,13 @@ class DailyTripLogSerializer(TenancyReadSerializerMixin, serializers.ModelSerial
                 "waste_type_breakdown": breakdown_by_stop.get(tcp.unique_id, []),
                 "collected_at": tcp.collected_at.isoformat() if tcp.collected_at else None,
                 "capture_images": evidence_by_stop.get(tcp.unique_id, []),
-                "status_evidence_image_url": (
-                    evidence_by_stop[tcp.unique_id][0]["url"]
-                    if evidence_by_stop.get(tcp.unique_id)
-                    else None
+                "status_evidence_image_url": next(
+                    (
+                        image["url"]
+                        for image in evidence_by_stop.get(tcp.unique_id, [])
+                        if image["image_type"] != "after"
+                    ),
+                    None,
                 ),
             }
             for tcp in cps

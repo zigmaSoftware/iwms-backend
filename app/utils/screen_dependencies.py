@@ -170,6 +170,9 @@ SCREEN_DEPENDENCIES = {
             "schedule-operations/daily-trip-collection-points",
         ),
     },
+    ("schedule-operations", "trip-weighments"): {
+        "lookups": ("schedule-operations/daily-trip-assignments",),
+    },
     ("schedule-operations", "daily-trip-logs"): {
         "lookups": (
             "schedule-operations/daily-trip-household-collections",

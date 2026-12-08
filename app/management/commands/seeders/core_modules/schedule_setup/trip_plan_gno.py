@@ -331,7 +331,7 @@ class TripPlanGNOSeeder(BaseSeeder):
                     "pincode": pincode,
                     "latitude": f"{lat:.6f}",
                     "longitude": f"{lon:.6f}",
-                    "sqft": "1200.00",
+                    "sqm": "1200.00",
                     "water_consumption_lpd": "240.00",
                     "waste_collection_kg_per_day": "3.50",
                     "id_proof_type": CustomerCreation.IDProofType.AADHAAR,

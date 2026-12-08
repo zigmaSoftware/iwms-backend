@@ -120,6 +120,7 @@ class ScanBinViewSet(ActionAuditMixin, viewsets.ViewSet):
                     notes=payload.get("notes"),
                     status_reason=status_reason,
                     evidence_image=payload.get("evidence_image"),
+                    after_image=payload.get("after_image"),
                 )
 
                 ctx.assignment.refresh_from_db()
@@ -151,6 +152,9 @@ class ScanBinViewSet(ActionAuditMixin, viewsets.ViewSet):
                     "evidence_image_url": request.build_absolute_uri(
                         event.status_evidence_image.url
                     ) if event.status_evidence_image else None,
+                    "after_image_url": request.build_absolute_uri(
+                        event.after_image.url
+                    ) if event.after_image else None,
                 },
             },
             status=status.HTTP_201_CREATED,
@@ -168,6 +172,7 @@ class ScanBinViewSet(ActionAuditMixin, viewsets.ViewSet):
         notes,
         status_reason,
         evidence_image,
+        after_image=None,
     ):
         event_notes = notes
         if action != ScanBinRequestSerializer.ACTION_COLLECT and not event_notes:
@@ -194,6 +199,7 @@ class ScanBinViewSet(ActionAuditMixin, viewsets.ViewSet):
             driver_longitude=longitude,
             notes=event_notes,
             status_evidence_image=evidence_image,
+            after_image=after_image,
         )
 
     def _upsert_trip_log(self, assignment: DailyTripAssignment, operator):

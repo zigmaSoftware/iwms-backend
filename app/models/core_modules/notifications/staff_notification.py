@@ -34,6 +34,14 @@ class StaffNotification(BaseMaster):
     TYPE_RETRIP_ESCALATED = "RETRIP_ESCALATED"
     TYPE_RETRIP_EXPIRED = "RETRIP_EXPIRED"
 
+    # Extra collection: a crew with spare room asks for nearby stops.
+    TYPE_EXTRA_COLLECTION_REQUESTED = "EXTRA_COLLECTION_REQUESTED"
+    TYPE_EXTRA_COLLECTION_ASSIGNED = "EXTRA_COLLECTION_ASSIGNED"
+    TYPE_EXTRA_COLLECTION_NOT_ASSIGNED = "EXTRA_COLLECTION_NOT_ASSIGNED"
+    TYPE_EXTRA_COLLECTION_EXPIRED = "EXTRA_COLLECTION_EXPIRED"
+    # Sent to the crew that LOST the stop to another crew.
+    TYPE_STOP_REASSIGNED = "STOP_REASSIGNED"
+
     TYPE_TICKET_ESCALATED_TO = "TICKET_ESCALATED_TO"
     TYPE_TICKET_ESCALATED = "TICKET_ESCALATED"
 
@@ -57,6 +65,11 @@ class StaffNotification(BaseMaster):
         (TYPE_RETRIP_REMINDER, "Re-Trip Reminder"),
         (TYPE_RETRIP_ESCALATED, "Re-Trip Escalated"),
         (TYPE_RETRIP_EXPIRED, "Re-Trip Expired"),
+        (TYPE_EXTRA_COLLECTION_REQUESTED, "Extra Collection Requested"),
+        (TYPE_EXTRA_COLLECTION_ASSIGNED, "Extra Collection Assigned"),
+        (TYPE_EXTRA_COLLECTION_NOT_ASSIGNED, "Extra Collection Not Assigned"),
+        (TYPE_EXTRA_COLLECTION_EXPIRED, "Extra Collection Expired"),
+        (TYPE_STOP_REASSIGNED, "Stop Reassigned"),
         (TYPE_TICKET_ESCALATED_TO, "Ticket Escalated To You"),
         (TYPE_TICKET_ESCALATED, "Ticket Escalated"),
         (TYPE_CUSTOMER_AVAILABLE, "Customer Available"),

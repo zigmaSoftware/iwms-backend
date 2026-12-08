@@ -282,10 +282,15 @@ SECTIONS = (
                 routes=("bin-collection-events", "operator-mobile/scan-bin"),
             ),
             screen("daily-trip-logs", "Daily Trip Logs"),
+            # Weighbridge readings split over a trip's secondary bins.
+            screen("trip-weighments", "Weighbridge Weighment Entry"),
             screen("wastecollections", "Household Collections"),
             screen("vehicle-breakdowns", "Vehicle Breakdown"),
             screen("trip-delay-reports", "Trip Delays"),
             screen("retrip-requests", "Re-Trip Requests"),
+            # A crew with spare room asking for nearby stops from other
+            # crews' trips: view = list, add = raise, edit = assign/decline.
+            screen("extra-collection-requests", "Extra Collection Requests"),
             screen("staff-notifications", "Staff Notifications (mobile app)"),
         )),
         module("complaint-ticket", "Complaint Management", (

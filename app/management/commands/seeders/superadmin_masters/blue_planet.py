@@ -131,7 +131,7 @@ class BluePlanetSeeder(BaseSeeder):
         },
     }
 
-    # (customer_name, contact_no suffix, building_no, street, area, pincode, id suffix, member_count, sqft, water_lpd, waste_kg_per_day)
+    # (customer_name, contact_no suffix, building_no, street, area, pincode, id suffix, member_count, sqm, water_lpd, waste_kg_per_day)
     CUSTOMER_DATA = {
         "Palakkad BP": [
             ("Anitha Menon",   "01", "12A", "Temple Road",   "Kalpathy",   "678001", 4, "1200.00", "240.00", "3.50"),
@@ -493,7 +493,7 @@ class BluePlanetSeeder(BaseSeeder):
         prefix = self.PROJECT_LOCATION[project_name]["prefix"]
         contact_base = "94" if prefix[0].upper() == "P" else "95"
         customers = []
-        for idx, (name, suffix, building, street, area, pincode, member_count, sqft, water_lpd, waste_kg) in enumerate(
+        for idx, (name, suffix, building, street, area, pincode, member_count, sqm, water_lpd, waste_kg) in enumerate(
             self.CUSTOMER_DATA[project_name]
         ):
             if ward.latitude:
@@ -532,7 +532,7 @@ class BluePlanetSeeder(BaseSeeder):
                     "pincode": pincode,
                     "latitude": f"{lat:.6f}",
                     "longitude": f"{lon:.6f}",
-                    "sqft": sqft,
+                    "sqm": sqm,
                     "water_consumption_lpd": water_lpd,
                     "waste_collection_kg_per_day": waste_kg,
                     "id_proof_type": CustomerCreation.IDProofType.AADHAAR,
@@ -978,7 +978,7 @@ class BluePlanetSeeder(BaseSeeder):
                     "pincode": stop["pincode"],
                     "latitude": f"{stop['latitude']:.6f}",
                     "longitude": f"{stop['longitude']:.6f}",
-                    "sqft": "1200.00",
+                    "sqm": "1200.00",
                     "water_consumption_lpd": "240.00",
                     "waste_collection_kg_per_day": "3.50",
                     "id_proof_type": CustomerCreation.IDProofType.AADHAAR,

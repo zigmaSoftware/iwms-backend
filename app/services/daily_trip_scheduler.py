@@ -133,6 +133,12 @@ def _scheduler_loop():
             _status["last_retrip_timeout_result"] = process_retrip_timeouts()
         except Exception:
             logger.exception("Re-Trip timeout processor failed")
+        try:
+            from app.services.extra_collection_service import process_timeouts
+
+            _status["last_extra_collection_timeout_result"] = process_timeouts()
+        except Exception:
+            logger.exception("Extra collection timeout processor failed")
         run_time, is_enabled = _get_scheduler_config()
         now = timezone.localtime()
         run_at_today = datetime.combine(now.date(), run_time, tzinfo=now.tzinfo)
@@ -173,6 +179,7 @@ def _should_start_scheduler():
         "showmigrations",
         "generate_daily_trips",
         "process_retrip_timeouts",
+        "process_extra_collection_timeouts",
     }
     if len(sys.argv) > 1 and sys.argv[1] in management_commands:
         return False
