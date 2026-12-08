@@ -20,6 +20,29 @@ from app.models.core_modules.daily_operations.daily_trip_household_collection im
 STOPS_PAGE_SIZE = 20
 
 
+def _stop_counts(stops):
+    return {
+        "total": len(stops),
+        "collected": sum(1 for c in stops if c.is_collected),
+        "resolved": sum(1 for c in stops if c.is_collected or c.status != "Pending"),
+    }
+
+
+def trip_stop_types(assignment):
+    """{has_bin, has_household, has_bulk} for the stops this trip holds,
+    the same shape the daily-trip-assignment serializer sends."""
+    households = assignment.trip_household_collections.filter(is_deleted=False)
+    return {
+        "has_bin": assignment.trip_collection_points.filter(is_deleted=False).exists(),
+        "has_household": households.exclude(
+            collection_type=DailyTripHouseholdCollection.COLLECTION_TYPE_BULK
+        ).exists(),
+        "has_bulk": households.filter(
+            collection_type=DailyTripHouseholdCollection.COLLECTION_TYPE_BULK
+        ).exists(),
+    }
+
+
 class _PanchayatBriefSerializer(serializers.Serializer):
     unique_id = serializers.CharField()
     name = serializers.CharField(source="panchayat_name")
@@ -95,6 +118,10 @@ class _HouseholdCustomerBriefSerializer(serializers.Serializer):
     address = serializers.SerializerMethodField()
     latitude = serializers.SerializerMethodField()
     longitude = serializers.SerializerMethodField()
+    # Count-only customers created without a QR are collected by tapping the
+    # stop; bulk generators are badged in the app.
+    is_without_qr = serializers.SerializerMethodField()
+    is_bulkwaste_generator = serializers.SerializerMethodField()
 
     def get_unique_id(self, customer):
         return customer.unique_id
@@ -118,10 +145,19 @@ class _HouseholdCustomerBriefSerializer(serializers.Serializer):
     def get_longitude(self, customer):
         return customer.longitude
 
+    def get_is_without_qr(self, customer):
+        return bool(getattr(customer, "is_without_qr", False))
+
+    def get_is_bulkwaste_generator(self, customer):
+        return bool(getattr(customer, "is_bulkwaste_generator", False))
+
 
 class HouseholdCollectionSerializer(serializers.Serializer):
     unique_id = serializers.CharField()
     sequence = serializers.IntegerField()
+    # household_collection or bulk_waste_collection: one trip plan can now mix
+    # stop types, so each stop carries its own.
+    collection_type = serializers.CharField(allow_null=True, required=False)
     is_collected = serializers.BooleanField()
     status = serializers.CharField()
     status_reason = serializers.CharField(allow_null=True)
@@ -286,6 +322,10 @@ class MyTripTodaySerializer(serializers.Serializer):
     trip_date = serializers.DateField()
     status = serializers.CharField()
     collection_type = serializers.SerializerMethodField()
+    # Which stop types this trip actually holds. A trip plan can mix bins,
+    # households and bulk generators, so `collection_type` (the plan's
+    # default) no longer describes the whole trip.
+    collection_types = serializers.SerializerMethodField()
     scheduled_time = serializers.TimeField()
     actual_start_time = serializers.TimeField(allow_null=True)
     actual_end_time = serializers.TimeField(allow_null=True)
@@ -342,6 +382,9 @@ class MyTripTodaySerializer(serializers.Serializer):
 
     def get_collection_type(self, obj):
         return getattr(obj.trip_plan, "collection_type", None)
+
+    def get_collection_types(self, obj):
+        return trip_stop_types(obj)
 
     def get_waste_type(self, obj):
         waste_type_id = getattr(obj, "primary_waste_type", None)
@@ -410,6 +453,14 @@ class MyTripTodaySerializer(serializers.Serializer):
             "resolved": resolved,
             "postponed": postponed,
             "completed": total > 0 and collected == total,
+            # Per-list counts: the app shows bins and households as two
+            # paged lists on one trip, and each list needs its own total.
+            "bins": _stop_counts(bin_children),
+            "households": _stop_counts(household_children),
+            "bulk_total": sum(
+                1 for c in household_children
+                if c.collection_type == DailyTripHouseholdCollection.COLLECTION_TYPE_BULK
+            ),
         }
 
     def get_collection_points(self, obj):
