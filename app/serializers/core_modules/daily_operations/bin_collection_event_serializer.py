@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from rest_framework import serializers
 
 from app.models.masters.waste_masters.bins import Bins
@@ -26,6 +28,10 @@ from app.serializers.evidence_image import EvidenceImageField, absolute_image_ur
 class BinCollectionEventSerializer(TenancyReadSerializerMixin, serializers.ModelSerializer):
     status_evidence_image_url = serializers.SerializerMethodField()
     status_evidence_image = EvidenceImageField(
+        required=False, allow_null=True, write_only=True
+    )
+    after_image_url = serializers.SerializerMethodField()
+    after_image = EvidenceImageField(
         required=False, allow_null=True, write_only=True
     )
     created_by = serializers.CharField(source="created_by_id", read_only=True)
@@ -100,10 +106,13 @@ class BinCollectionEventSerializer(TenancyReadSerializerMixin, serializers.Model
             "display_code",
             "collection_date",
             "collected_weight_kg",
+            "collection_time",
             "status",
             "status_reason",
             "status_evidence_image",
             "status_evidence_image_url",
+            "after_image",
+            "after_image_url",
             "driver_latitude",
             "driver_longitude",
             "notes",
@@ -125,6 +134,7 @@ class BinCollectionEventSerializer(TenancyReadSerializerMixin, serializers.Model
             "panchayat_id",
             "vehicle_breakdown_id",
             "breakdown_info",
+            "collection_time",
             "created_at",
             "updated_at",
         ]
@@ -135,6 +145,23 @@ class BinCollectionEventSerializer(TenancyReadSerializerMixin, serializers.Model
 
     def get_status_evidence_image_url(self, obj):
         return absolute_image_url(self, obj.status_evidence_image)
+
+    def get_after_image_url(self, obj):
+        return absolute_image_url(self, obj.after_image)
+
+    def validate_driver_latitude(self, value):
+        if not Decimal("-90") <= value <= Decimal("90"):
+            raise serializers.ValidationError(
+                "GPS latitude must be between -90 and 90."
+            )
+        return value
+
+    def validate_driver_longitude(self, value):
+        if not Decimal("-180") <= value <= Decimal("180"):
+            raise serializers.ValidationError(
+                "GPS longitude must be between -180 and 180."
+            )
+        return value
 
     def validate(self, attrs):
         # trip_assignment_id / trip_collection_point_id / bin_id in attrs are
@@ -153,22 +180,15 @@ class BinCollectionEventSerializer(TenancyReadSerializerMixin, serializers.Model
 
         status_value = attrs.get("status", getattr(self.instance, "status", None))
         existing_image = getattr(self.instance, "status_evidence_image", None)
+        # GPS coordinates are optional (range-checked by validate_driver_*).
+        errors = {}
         if status_value == BinCollectionEvent.STATUS_NOT_COLLECTED:
-            errors = {}
             if not attrs.get("status_evidence_image") and not existing_image:
                 errors["status_evidence_image"] = (
                     "A geotagged evidence image is required."
                 )
-            if attrs.get(
-                "driver_latitude", getattr(self.instance, "driver_latitude", None)
-            ) is None:
-                errors["driver_latitude"] = "Capture latitude is required."
-            if attrs.get(
-                "driver_longitude", getattr(self.instance, "driver_longitude", None)
-            ) is None:
-                errors["driver_longitude"] = "Capture longitude is required."
-            if errors:
-                raise serializers.ValidationError(errors)
+        if errors:
+            raise serializers.ValidationError(errors)
 
         trip_cp = (
             DailyTripCollectionPoint.objects.filter(unique_id=trip_cp_id).first()
@@ -199,6 +219,20 @@ class BinCollectionEventSerializer(TenancyReadSerializerMixin, serializers.Model
                 "Trip collection point does not belong to the selected assignment."
             )
 
+        # Same rule as the operator app: a vehicle/crew works one trip at a
+        # time, so a new trip cannot take collections while another is open.
+        if self.instance is None and assignment:
+            blocker = assignment.collection_blocking_assignment()
+            if blocker:
+                raise serializers.ValidationError(
+                    {
+                        "trip_assignment_id": (
+                            f"Complete trip {blocker.unique_id} first. This vehicle/crew "
+                            "cannot start another trip until it is finished."
+                        )
+                    }
+                )
+
         # Set location from assignment — panchayat/ward/zone are now plain
         # unique_id CharFields; ward/zone are resolved from the assignment's
         # ward_ids when it carries exactly one ward (same rule as
@@ -221,13 +255,13 @@ class BinCollectionEventSerializer(TenancyReadSerializerMixin, serializers.Model
             "status",
             getattr(self.instance, "status", BinCollectionEvent.STATUS_COLLECTED),
         )
-        weight = attrs.get("collected_weight_kg", getattr(self.instance, "collected_weight_kg", None))
-        if status_value == BinCollectionEvent.STATUS_COLLECTED and weight in (None, ""):
-            raise serializers.ValidationError(
-                {"collected_weight_kg": "Collected weight is required when status is Collected."}
-            )
+        # Collected weight is optional even for Collected: secondary bins are
+        # usually weighed later at a weighbridge, and the Weighbridge
+        # Weighment Entry (trip_weighment_service) writes the bin's share.
         if status_value in {BinCollectionEvent.STATUS_NOT_COLLECTED, BinCollectionEvent.STATUS_COLLECT_LATER}:
             attrs["collected_weight_kg"] = None
+            # An "after" photo only makes sense once the bin was emptied.
+            attrs["after_image"] = None
 
         # These are intentionally not serializer fields. They are derived only
         # to satisfy the current model while the API exposes nested objects.

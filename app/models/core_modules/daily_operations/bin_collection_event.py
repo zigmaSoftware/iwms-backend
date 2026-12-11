@@ -48,6 +48,10 @@ class BinCollectionEvent(BaseMaster):
     collected_weight_kg = models.DecimalField(
         max_digits=10, decimal_places=2, null=True, blank=True,
     )
+    # Time-only, like WasteCollection.collection_time (household) — the date
+    # lives in collection_date. Stamped when the bin is marked Collected,
+    # empty otherwise.
+    collection_time = models.TimeField(null=True, blank=True)
     status = models.CharField(
         max_length=20,
         choices=STATUS_CHOICES,
@@ -63,8 +67,16 @@ class BinCollectionEvent(BaseMaster):
 
     driver_latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
     driver_longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    # The "before" photo of the bin: taken at the scan, before it is emptied
+    # (and the evidence photo when the bin is Not Collected / Collect Later).
     status_evidence_image = models.ImageField(
         upload_to="bin_status_evidence/%Y/%m/%d/", null=True, blank=True
+    )
+    # The "after" photo of the emptied bin, as proof of collection. Only kept
+    # for Collected events, and optional so older operator-app builds that
+    # do not send it still work.
+    after_image = models.ImageField(
+        upload_to="bin_collection_after/%Y/%m/%d/", null=True, blank=True
     )
     notes = models.TextField(null=True, blank=True)
     
@@ -107,6 +119,14 @@ class BinCollectionEvent(BaseMaster):
                         self.ward_id = ward.unique_id
                         if not self.zone_id:
                             self.zone_id = ward.zone_id
+        if self.status == self.STATUS_COLLECTED:
+            if not self.collection_time:
+                self.collection_time = timezone.localtime().time().replace(microsecond=0)
+        else:
+            self.collection_time = None
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None and "status" in update_fields:
+            kwargs["update_fields"] = {*update_fields, "collection_time"}
         super().save(*args, **kwargs)
 
     def __str__(self):

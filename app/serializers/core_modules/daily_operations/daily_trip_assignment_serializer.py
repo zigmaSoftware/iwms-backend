@@ -662,6 +662,7 @@ class DailyTripAssignmentSerializer(TenancyReadSerializerMixin, serializers.Mode
             "waste_type_ids": plan.waste_type_ids or ([plan.waste_type_id] if plan.waste_type_id else []),
             "has_bin": TripPlanCollectionPoint.COLLECTION_TYPE_BIN in stop_types,
             "has_household": TripPlanCollectionPoint.COLLECTION_TYPE_HOUSEHOLD in stop_types,
+            "has_bulk": TripPlanCollectionPoint.COLLECTION_TYPE_BULK in stop_types,
         }
 
     @staticmethod
@@ -891,11 +892,12 @@ class DailyTripAssignmentSerializer(TenancyReadSerializerMixin, serializers.Mode
         from app.models.core_modules.schedule_setup.trip_plan_collection_point import TripPlanCollectionPoint
         plan = related(obj, "trip_plan")
         if not plan:
-            return {"has_bin": False, "has_household": False}
+            return {"has_bin": False, "has_household": False, "has_bulk": False}
         stops = self._plan_stop_types(plan)
         return {
             "has_bin": TripPlanCollectionPoint.COLLECTION_TYPE_BIN in stops,
             "has_household": TripPlanCollectionPoint.COLLECTION_TYPE_HOUSEHOLD in stops,
+            "has_bulk": TripPlanCollectionPoint.COLLECTION_TYPE_BULK in stops,
         }
 
     def get_collection_points(self, obj):
@@ -924,6 +926,14 @@ class DailyTripAssignmentSerializer(TenancyReadSerializerMixin, serializers.Mode
                 w.unique_id: w
                 for w in WasteCollection.objects.filter(unique_id__in=waste_collection_ids)
             }
+        # Bulk generators have no common waste type — show each customer's own.
+        customer_waste_type_ids = {
+            wid for c in customers_by_id.values() for wid in c.get_waste_type_ids()
+        }
+        customer_waste_type_names = dict(
+            WasteType.objects.filter(unique_id__in=customer_waste_type_ids)
+            .values_list("unique_id", "waste_type_name")
+        ) if customer_waste_type_ids else {}
         result = []
         for stop in stops:
             customer = customers_by_id.get(stop.customer_id)
@@ -936,6 +946,11 @@ class DailyTripAssignmentSerializer(TenancyReadSerializerMixin, serializers.Mode
                     "customer_name": getattr(customer, "customer_name", None),
                     "building_no": getattr(customer, "building_no", None),
                     "street": getattr(customer, "street", None),
+                    "waste_types": [
+                        {"unique_id": wid, "waste_type_name": customer_waste_type_names[wid]}
+                        for wid in customer.get_waste_type_ids()
+                        if wid in customer_waste_type_names
+                    ],
                 } if customer else None,
                 "collection_type": stop.collection_type,
                 "sequence": stop.sequence,
@@ -983,6 +998,14 @@ class DailyTripAssignmentSerializer(TenancyReadSerializerMixin, serializers.Mode
                     trip_assignment_id=assignment.unique_id,
                     is_deleted=False,
                 ).first()
+                if instance is None and DailyTripCollectionPoint.objects.filter(
+                    unique_id=unique_id,
+                    trip_assignment_id=assignment.unique_id,
+                    is_deleted=True,
+                ).exists():
+                    # Removed meanwhile (e.g. handed to another crew by extra
+                    # collection) while this form was open: don't recreate it.
+                    continue
             if not instance:
                 collection_point_id = item.get("collection_point_id")
                 if not collection_point_id:
@@ -1069,6 +1092,8 @@ class DailyTripAssignmentSerializer(TenancyReadSerializerMixin, serializers.Mode
         ward_ids = validated_data.pop("ward_ids", None)
         self._pop_waste_types(validated_data)
         self._normalize_related_ids(validated_data)
+        # No approval step for daily trips — new assignments are approved.
+        validated_data.setdefault("approval_status", DailyTripAssignment.APPROVAL_APPROVED)
         assignment = super().create(validated_data)
         self._sync_wards(assignment, ward_ids)
         sync_daily_assignment_stops_from_plan(assignment)
@@ -1204,38 +1229,9 @@ class DailyTripAssignmentSerializer(TenancyReadSerializerMixin, serializers.Mode
                 }
             )
 
-        if trip_date and (staff_template or vehicle):
-            busy_qs = DailyTripAssignment.objects.filter(
-                trip_date=trip_date,
-                is_deleted=False,
-            ).exclude(
-                status__in=[
-                    DailyTripAssignment.STATUS_CANCELLED,
-                    DailyTripAssignment.STATUS_COMPLETED,
-                ]
-            )
-            if instance:
-                busy_qs = busy_qs.exclude(pk=instance.pk)
-
-            if staff_template and busy_qs.filter(staff_template_id=staff_template).exists():
-                raise serializers.ValidationError(
-                    {
-                        "staff_template_id": (
-                            "This staff template is already assigned to another "
-                            "trip today. Complete or unassign that trip first."
-                        )
-                    }
-                )
-            vehicle_id = vehicle.unique_id if hasattr(vehicle, "unique_id") else vehicle
-            if vehicle_id and busy_qs.filter(vehicle_id=vehicle_id).exists():
-                raise serializers.ValidationError(
-                    {
-                        "vehicle_id": (
-                            "This vehicle is already assigned to another trip "
-                            "today. Complete or unassign that trip first."
-                        )
-                    }
-                )
+        # Multiple plans may be scheduled against the same vehicle and crew.
+        # Their scheduled_time creates a queue; exclusivity is enforced when
+        # the driver starts a trip, not while the supervisor plans the day.
         if staff_template and trip_date and "alt_staff_template_id" not in attrs:
             alt_template = AlternativeStaffTemplate.objects.filter(
                 staff_template_id=staff_template,
@@ -1263,7 +1259,7 @@ class DailyTripAssignmentStatusSerializer(serializers.Serializer):
 
         current = instance.status
         new = value
-        if new == DailyTripAssignment.STATUS_CANCELLED:
+        if new in (DailyTripAssignment.STATUS_CANCELLED, DailyTripAssignment.STATUS_EXPIRED):
             return value
 
         allowed_next = self.VALID_TRANSITIONS.get(current, [])
@@ -1273,14 +1269,8 @@ class DailyTripAssignmentStatusSerializer(serializers.Serializer):
                 f"Allowed: {allowed_next or ['Cancelled']}."
             )
 
-        if (
-            new == DailyTripAssignment.STATUS_IN_PROGRESS
-            and instance.approval_status != DailyTripAssignment.APPROVAL_APPROVED
-        ):
-            raise serializers.ValidationError(
-                "Trip must be Approved before it can be started."
-            )
-
+        # Trip approval workflow has been removed — a scheduled trip can be
+        # started without being approved first.
         return value
 
 

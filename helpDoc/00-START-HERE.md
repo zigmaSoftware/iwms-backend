@@ -53,6 +53,8 @@ Everything else below explains why, and how.
 
 13. **[13-cookie-authentication.md](13-cookie-authentication.md)** — Web login with HttpOnly cookies: per-portal cookies, `/login/me/` session restore, before/after comparison with localStorage, usage rules, local dev setup and troubleshooting.
 
+14. **[14-extra-collection.md](14-extra-collection.md)** — Extra collection: a crew that finished its trip with space left asks for nearby stops; the supervisor assigns stops from other crews' trips (moving them) or sends the crew for weighment.
+
 ## The one-paragraph map of the whole project
 
 ```text

@@ -167,6 +167,11 @@ from .core_modules.attendance.attendance_new import AttendanceNew
 # ============================================================
 from .masters.transport_masters.vehicleTypeCreation import VehicleTypeCreation
 from .masters.transport_masters.vehicleCreation import VehicleCreation, VehicleDocumentHistory
+from .masters.transport_masters.spare_category import SpareCategory
+from .masters.transport_masters.spare_item import SpareItem
+from .masters.transport_masters.spare_stock import SpareStock
+from .masters.transport_masters.spare_issue import SpareIssue
+from .masters.transport_masters.vehicle_service import VehicleService
 from .core_modules.schedule_setup.trip_plan import TripPlan
 from .core_modules.schedule_setup.trip_plan_vehicle_substitution import TripPlanVehicleSubstitution
 from .core_modules.schedule_setup.trip_plan_collection_point import TripPlanCollectionPoint
@@ -177,7 +182,9 @@ from .core_modules.daily_operations.daily_trip_household_collection import Daily
 from .core_modules.daily_operations.bin_collection_event import BinCollectionEvent
 from .core_modules.daily_operations.vehicle_breakdown import VehicleBreakdown
 from .core_modules.daily_operations.trip_delay_report import TripDelayReport
+from .core_modules.daily_operations.trip_weighment import TripWeighment, TripWeighmentAllocation
 from .core_modules.daily_operations.trip_retrip_request import TripRetripRequest
+from .core_modules.daily_operations.trip_extra_collection_request import TripExtraCollectionRequest
 from .core_modules.schedule_setup.collection_point import Collection_point
 from .core_modules.daily_operations.route_detour_waypoint import RouteDetourWaypoint
 from .core_modules.daily_operations.daily_trip_static_route import DailyTripStaticRoute
@@ -313,6 +320,7 @@ __all__ = [
     "BinCollectionEvent",
     "VehicleBreakdown",
     "TripRetripRequest",
+    "TripExtraCollectionRequest",
     "Collection_point",
     "RouteDetourWaypoint",
     "DailyTripStaticRoute",

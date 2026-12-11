@@ -10,7 +10,7 @@ from app.serializers.superadmin.staff_management.user_serializer import UniqueId
 from app.serializers.evidence_image import absolute_image_url
 from app.utils.name_or_id_field import NameOrUniqueIdField
 from app.utils.related_prefetch import cached_related, prefetch_related_rows, related
-from app.utils.waste_images import capture_images_for_customers
+from app.utils.waste_images import capture_images_for_customers, household_row_images
 from app.utils.waste_type_breakdown import bulk_waste_type_rows_for_trip_assignments
 
 
@@ -180,6 +180,7 @@ class DailyTripLogSerializer(TenancyReadSerializerMixin, serializers.ModelSerial
     bins = serializers.SerializerMethodField(read_only=True)
     verified_by_name = serializers.SerializerMethodField(read_only=True)
     collection_status = serializers.SerializerMethodField(read_only=True)
+    collection_type = serializers.SerializerMethodField(read_only=True)
     household_collections = serializers.SerializerMethodField(read_only=True)
     waste_type_breakdown = serializers.SerializerMethodField(read_only=True)
     capture_images = serializers.SerializerMethodField(read_only=True)
@@ -231,6 +232,7 @@ class DailyTripLogSerializer(TenancyReadSerializerMixin, serializers.ModelSerial
             "verified_by_name",
             "verified_at",
             "collection_status",
+            "collection_type",
             "household_collections",
             "waste_type_breakdown",
             "capture_images",
@@ -320,6 +322,18 @@ class DailyTripLogSerializer(TenancyReadSerializerMixin, serializers.ModelSerial
             ),
         }
 
+    def get_collection_type(self, obj):
+        assignment = self._assignment(obj)
+        trip_plan = self._trip_plan(assignment)
+        if trip_plan:
+            return trip_plan.collection_type
+        households = self._households(assignment) if assignment else []
+        if any(hh.collection_type == "bulk_waste_collection" for hh in households):
+            return "bulk_waste_collection"
+        if households:
+            return "household_collection"
+        return "bin_collection"
+
     def get_wards_detail(self, obj):
         assignment = self._assignment(obj)
         if not assignment:
@@ -361,7 +375,7 @@ class DailyTripLogSerializer(TenancyReadSerializerMixin, serializers.ModelSerial
         return result
 
     def get_collection_points(self, obj):
-        from django.db.models import Sum
+        from django.db.models import Q, Sum
         from app.models.core_modules.daily_operations.bin_collection_event import BinCollectionEvent
 
         assignment = self._assignment(obj)
@@ -398,23 +412,44 @@ class DailyTripLogSerializer(TenancyReadSerializerMixin, serializers.ModelSerial
                     trip_collection_point_id__in=stop_ids,
                     is_deleted=False,
                 )
-                .exclude(status_evidence_image="")
+                .filter(
+                    (Q(status_evidence_image__isnull=False) & ~Q(status_evidence_image=""))
+                    | (Q(after_image__isnull=False) & ~Q(after_image=""))
+                )
                 .order_by("trip_collection_point_id", "-created_at")
+            )
+            evidence_waste_type_names = dict(
+                WasteType.objects.filter(
+                    unique_id__in=[event.waste_type_id for event in evidence_events if event.waste_type_id]
+                ).values_list("unique_id", "waste_type_name")
             )
             for event in evidence_events:
                 if event.trip_collection_point_id in evidence_by_stop:
                     continue
-                url = absolute_image_url(self, event.status_evidence_image)
-                if url:
-                    evidence_by_stop[event.trip_collection_point_id] = [{
-                        "url": url,
-                        "trip_collection_point_id": event.trip_collection_point_id,
-                        "bin_collection_event_id": event.unique_id,
-                        "image_type": "status_evidence",
-                    }]
+                # On a Collected event the status evidence photo is the bin's
+                # "before" photo and after_image the emptied bin; otherwise
+                # it is the Not Collected / Collect Later evidence.
+                collected = event.status == BinCollectionEvent.STATUS_COLLECTED
+                images = []
+                for field, image_type in (
+                    (event.status_evidence_image, "before" if collected else "status_evidence"),
+                    (event.after_image if collected else None, "after"),
+                ):
+                    url = absolute_image_url(self, field)
+                    if url:
+                        images.append({
+                            "url": url,
+                            "trip_collection_point_id": event.trip_collection_point_id,
+                            "bin_collection_event_id": event.unique_id,
+                            "waste_type_name": evidence_waste_type_names.get(event.waste_type_id),
+                            "image_type": image_type,
+                        })
+                if images:
+                    evidence_by_stop[event.trip_collection_point_id] = images
         return [
             {
                 "unique_id": related(tcp, "collection_point").unique_id,
+                "trip_collection_point_id": tcp.unique_id,
                 "cp_name": related(tcp, "collection_point").cp_name,
                 "sequence": tcp.sequence,
                 "is_collected": tcp.is_collected,
@@ -425,7 +460,16 @@ class DailyTripLogSerializer(TenancyReadSerializerMixin, serializers.ModelSerial
                     else None
                 ),
                 "waste_type_breakdown": breakdown_by_stop.get(tcp.unique_id, []),
+                "collected_at": tcp.collected_at.isoformat() if tcp.collected_at else None,
                 "capture_images": evidence_by_stop.get(tcp.unique_id, []),
+                "status_evidence_image_url": next(
+                    (
+                        image["url"]
+                        for image in evidence_by_stop.get(tcp.unique_id, [])
+                        if image["image_type"] != "after"
+                    ),
+                    None,
+                ),
             }
             for tcp in cps
             if tcp.collection_point_id
@@ -455,7 +499,9 @@ class DailyTripLogSerializer(TenancyReadSerializerMixin, serializers.ModelSerial
         if not assignment:
             return []
         result = []
-        for hh in self._households(assignment):
+        households = list(self._households(assignment))
+        row_images = household_row_images(households, self.context.get("request"))
+        for hh in households:
             waste = related(hh, "waste_collection")
             customer = related(hh, "customer") or getattr(waste, "customer", None)
             waste_type_breakdown = []
@@ -489,20 +535,10 @@ class DailyTripLogSerializer(TenancyReadSerializerMixin, serializers.ModelSerial
                 "waste_type_breakdown": waste_type_breakdown,
                 "collected_at": hh.collected_at.isoformat() if hh.collected_at else None,
                 "status": hh.status,
-                "capture_images": self._household_status_evidence(hh),
+                "collection_type": hh.collection_type,
+                "capture_images": row_images.get(hh.unique_id, []),
             })
         return result
-
-    def _household_status_evidence(self, household):
-        url = absolute_image_url(self, household.status_evidence_image)
-        if not url:
-            return []
-        return [{
-            "url": url,
-            "household_collection_id": household.unique_id,
-            "trip_household_collection_id": household.unique_id,
-            "image_type": "status_evidence",
-        }]
 
     def get_capture_images(self, obj):
         """Capture photos taken during this trip — aggregated by matching every
@@ -521,7 +557,9 @@ class DailyTripLogSerializer(TenancyReadSerializerMixin, serializers.ModelSerial
             )
             for hh in self._households(assignment)
         ]
-        for household_images in capture_images_for_customers(pairs, request):
+        households = list(self._households(assignment))
+        web_images = list(household_row_images(households, request).values())
+        for household_images in web_images + capture_images_for_customers(pairs, request):
             for img in household_images:
                 if img["url"] not in seen:
                     seen.add(img["url"])

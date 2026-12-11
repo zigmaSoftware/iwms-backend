@@ -232,6 +232,7 @@ MODULE_RESOURCE_ALLOWLIST = {
         "WasteCollection",
         "VehicleBreakdown",
         "TripDelayReport",
+        "TripWeighment",
         "TripRetripRequest",
         "StaffNotification",
         # No screen of its own: granted through the static route map (writes)
@@ -272,6 +273,7 @@ MODULE_RESOURCE_ALLOWLIST = {
         "DailyWasteComparison",
         "MonthlyWasteComparisonReport",
         "ComplaintsReport",
+        "TripFirstCollectionDelayReport",
     },
     # Admin Dashboard is granted by the dashboard/admin-dashboard screen. The
     # dashboard/superadmin-dashboard screen is superadmin-only: its route is

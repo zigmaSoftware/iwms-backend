@@ -1,5 +1,7 @@
 from django.db import transaction
 
+from django.db.models import Q
+
 from app.models.core_modules.schedule_setup.collection_point import Collection_point
 from app.models.core_modules.daily_operations.daily_trip_assignment import DailyTripAssignment
 from app.models.core_modules.daily_operations.daily_trip_collection_point import DailyTripCollectionPoint
@@ -43,10 +45,6 @@ def active_auto_assign_plans(force: bool = False):
         status=TripPlan.Status.ACTIVE,
         is_auto_assign=True,
     )
-    if not force:
-        queryset = queryset.filter(
-            approval_status=TripPlan.ApprovalStatus.APPROVED,
-        )
     return queryset
 
 
@@ -54,10 +52,15 @@ def ensure_assignment_collection_points(assignment: DailyTripAssignment, created
     if not assignment or not assignment.trip_plan_id:
         return 0
 
+    # A stop handed to another crew by extra collection is soft-deleted but
+    # keeps `carried_to_assignment`; it counts as existing so it is not
+    # re-created on this trip.
     existing_stop_keys = set(
         DailyTripCollectionPoint.objects.filter(
             trip_assignment_id=assignment.unique_id,
-            is_deleted=False,
+        ).filter(
+            Q(is_deleted=False)
+            | (Q(carried_to_assignment__isnull=False) & ~Q(carried_to_assignment=""))
         ).values_list("collection_point_id", "bin_id")
     )
     stops = (
@@ -68,7 +71,7 @@ def ensure_assignment_collection_points(assignment: DailyTripAssignment, created
             # a bin are excluded below (DailyTripCollectionPoint needs a bin).
             collection_type__in=[
                 TripPlanCollectionPoint.COLLECTION_TYPE_BIN,
-                Collection_point.COLLECTION_TYPE_BULK,
+                TripPlanCollectionPoint.COLLECTION_TYPE_BULK,
             ],
             is_active=True,
             is_deleted=False,
@@ -126,11 +129,7 @@ def generate_assignment_for_plan(plan: TripPlan, target_date, created_by=None):
         "waste_type_ids": plan_waste_type_ids,
         "panchayat_id": plan.panchayat_id,
         "scheduled_time": plan.scheduled_time,
-        "approval_status": (
-            DailyTripAssignment.APPROVAL_APPROVED
-            if plan.approval_status == TripPlan.ApprovalStatus.APPROVED
-            else DailyTripAssignment.APPROVAL_PENDING
-        ),
+        "approval_status": DailyTripAssignment.APPROVAL_APPROVED,
     }
     assignment = (
         DailyTripAssignment.objects.filter(

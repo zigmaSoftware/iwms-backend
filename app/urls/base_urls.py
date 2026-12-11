@@ -113,6 +113,11 @@ from ..viewsets.core_modules.notifications.staff_notification_viewset import Sta
 from ..viewsets.masters.transport_masters.vehicletypecreation_viewset import VehicleTypeCreationViewSet
 from ..viewsets.masters.transport_masters.vehicleCreation_viewset import VehicleCreationViewSet
 from ..viewsets.masters.transport_masters.fuel_viewset import FuelViewSet
+from ..viewsets.masters.transport_masters.spare_category_viewset import SpareCategoryViewSet
+from ..viewsets.masters.transport_masters.spare_item_viewset import SpareItemViewSet
+from ..viewsets.masters.transport_masters.spare_issue_viewset import SpareIssueViewSet
+from ..viewsets.masters.transport_masters.spare_stock_viewset import SpareStockViewSet
+from ..viewsets.masters.transport_masters.vehicle_service_viewset import VehicleServiceViewSet
 from ..viewsets.masters.plant_viewset import PlantViewSet
 
 # Schedule masters
@@ -130,9 +135,12 @@ from ..viewsets.core_modules.daily_operations.daily_trip_log_viewset import Dail
 from ..viewsets.reports.waste_reports.monthly_waste_comparison_viewset import MonthlyWasteComparisonReportViewSet
 from ..viewsets.reports.waste_reports.daily_waste_comparison_viewset import DailyWasteComparisonViewSet
 from ..viewsets.reports.complaint_reports.complaints_report_viewset import ComplaintsReportViewSet
+from ..viewsets.reports.operations_reports.trip_first_collection_delay_viewset import TripFirstCollectionDelayReportViewSet
 from ..viewsets.core_modules.daily_operations.vehicle_breakdown_viewset import VehicleBreakdownViewSet
 from ..viewsets.core_modules.daily_operations.trip_delay_report_viewset import TripDelayReportViewSet
+from ..viewsets.core_modules.daily_operations.trip_weighment_viewset import TripWeighmentViewSet
 from ..viewsets.core_modules.daily_operations.trip_retrip_viewset import TripRetripRequestViewSet
+from ..viewsets.core_modules.daily_operations.trip_extra_collection_viewset import TripExtraCollectionRequestViewSet
 
 # Audits
 from ..viewsets.superadmin.audits.login_audit_viewset import LoginAuditViewSet
@@ -335,6 +343,11 @@ router.register_group("schedule-operations", "staff-notifications", StaffNotific
 router.register_group("transport-masters", "vehicle-type",     VehicleTypeCreationViewSet)
 router.register_group("transport-masters", "vehicle-creation", VehicleCreationViewSet)
 router.register_group("transport-masters", "fuels",         FuelViewSet)
+router.register_group("transport-masters", "spare-categories", SpareCategoryViewSet)
+router.register_group("transport-masters", "spare-items", SpareItemViewSet)
+router.register_group("transport-masters", "spare-stocks", SpareStockViewSet)
+router.register_group("transport-masters", "spare-issues", SpareIssueViewSet)
+router.register_group("transport-masters", "vehicle-services", VehicleServiceViewSet)
 
 # ============================================================
 # GROUP: SCHEDULE SETUP (split from the legacy "schedule-masters"
@@ -359,7 +372,10 @@ router.register_group("schedule-operations", "daily-trip-logs", DailyTripLogView
 router.register_group("schedule-operations", "wastecollections", WasteCollectionViewSet)
 router.register_group("schedule-operations", "vehicle-breakdowns", VehicleBreakdownViewSet)
 router.register_group("schedule-operations", "trip-delay-reports", TripDelayReportViewSet)
+router.register_group("schedule-operations", "trip-weighments", TripWeighmentViewSet)
 router.register_group("schedule-operations", "retrip-requests", TripRetripRequestViewSet)
+# Reviewed under the Re-Trip Requests grant (see permission_catalog.py).
+router.register_group("schedule-operations", "extra-collection-requests", TripExtraCollectionRequestViewSet)
 
 # ============================================================
 # GROUP: REPORTS (moved out of the legacy "schedule-masters" group,
@@ -368,6 +384,7 @@ router.register_group("schedule-operations", "retrip-requests", TripRetripReques
 router.register_group("reports", "daily-waste-comparisons", DailyWasteComparisonViewSet, basename="daily-waste-comparisons")
 router.register_group("reports", "monthly-waste-comparison", MonthlyWasteComparisonReportViewSet, basename="monthly-waste-comparison")
 router.register_group("reports", "complaints-report", ComplaintsReportViewSet, basename="complaints-report")
+router.register_group("reports", "trip-first-collection-delay", TripFirstCollectionDelayReportViewSet, basename="trip-first-collection-delay")
 
 # ============================================================
 # GROUP: AUDIT

@@ -9,11 +9,19 @@ trips, so those sat `In Progress` forever.
 
     POST /api/v1/operator-mobile/trip-lifecycle/{unique_id}/start/
     POST /api/v1/operator-mobile/trip-lifecycle/{unique_id}/end/
+    GET  /api/v1/operator-mobile/trip-lifecycle/{unique_id}/extra-collection/
+    POST /api/v1/operator-mobile/trip-lifecycle/{unique_id}/extra-collection/
 
 `end` is the interesting one: with stops left it does NOT close the trip. It
 raises a `TripRetripRequest` (mandatory reason) for a supervisor to decide,
 and the trip stays In Progress until they do — see
 `app/services/retrip_service.py`.
+
+`extra-collection` is the other direction: every stop is done but the vehicle
+still has room, so the crew asks the supervisor for nearby stops from other
+trips (POST), and polls the answer (GET) — Assigned (new stops are on this
+trip), Not Assigned / Expired (go to the plant for weighment). See
+`app/services/extra_collection_service.py`.
 """
 
 from django.utils import timezone
@@ -26,7 +34,7 @@ from app.models.core_modules.daily_operations.daily_trip_assignment import Daily
 from app.models.core_modules.daily_operations.trip_retrip_request import TripRetripRequest
 from app.permissions.operator_permission import IsOperatorRole
 from app.serializers.operator_mobile.trip_today_serializer import MyTripTodaySerializer
-from app.services import retrip_service
+from app.services import extra_collection_service, retrip_service
 from app.utils.audit_mixin import ActionAuditMixin
 from app.viewsets.operator_mobile.helpers import (
     OperatorFlowError,
@@ -167,6 +175,10 @@ class TripLifecycleViewSet(ActionAuditMixin, viewsets.ViewSet):
 
         # Clean finish — nothing outstanding, close it here and now.
         if not pending_bins and not pending_households:
+            # The crew chose to finish instead of waiting for extra stops.
+            extra_collection_service.cancel_pending_for_trip(
+                assignment, reason="The driver ended the trip before a decision."
+            )
             assignment.mark_ended()
             return Response(
                 {"ended": True, "trip": self._trip_payload(request, assignment)},
@@ -232,6 +244,90 @@ class TripLifecycleViewSet(ActionAuditMixin, viewsets.ViewSet):
             },
             status=http_status.HTTP_201_CREATED,
         )
+
+
+    # ------------------------------------------------------------------
+    @action(detail=True, methods=["get", "post"], url_path="extra-collection")
+    def extra_collection(self, request, pk=None):
+        """GET: the trip's latest extra-collection request (or null).
+        POST {spare_capacity_kg?, note?, latitude?, longitude?}: ask the
+        supervisor for nearby stops; every stop on this trip must be done."""
+        try:
+            operator, assignment = self._resolve_own_assignment(request, pk)
+        except OperatorFlowError as exc:
+            return Response({"code": exc.code, "detail": exc.message}, status=exc.http_status)
+
+        if request.method == "GET":
+            latest = extra_collection_service.latest_request_for(assignment)
+            return Response(
+                {"extra_collection_request": _serialize_extra(latest) if latest else None},
+                status=http_status.HTTP_200_OK,
+            )
+
+        if assignment.status == DailyTripAssignment.STATUS_COMPLETED:
+            return Response(
+                {"code": "ALREADY_ENDED", "detail": "This trip has already been completed."},
+                status=http_status.HTTP_409_CONFLICT,
+            )
+        if assignment.status == DailyTripAssignment.STATUS_CANCELLED:
+            return Response(
+                {"code": "TRIP_CANCELLED", "detail": "This trip was cancelled."},
+                status=http_status.HTTP_409_CONFLICT,
+            )
+
+        data = request.data
+        try:
+            extra = extra_collection_service.request_extra_collection(
+                assignment,
+                requested_by=operator,
+                spare_capacity_kg=data.get("spare_capacity_kg"),
+                note=data.get("note"),
+                latitude=data.get("latitude"),
+                longitude=data.get("longitude"),
+            )
+        except extra_collection_service.ExtraCollectionAlreadyPending as exc:
+            return Response(
+                {
+                    "code": "EXTRA_COLLECTION_PENDING",
+                    "detail": str(exc),
+                    "extra_collection_request": _serialize_extra(exc.request),
+                },
+                status=http_status.HTTP_409_CONFLICT,
+            )
+        except extra_collection_service.ExtraCollectionNotAllowed as exc:
+            if assignment.status == DailyTripAssignment.STATUS_SCHEDULED:
+                code = "TRIP_NOT_STARTED"
+            elif assignment.has_pending_stops():
+                code = "STOPS_PENDING"
+            else:
+                code = "EXTRA_COLLECTION_NOT_ALLOWED"
+            return Response({"code": code, "detail": str(exc)}, status=http_status.HTTP_400_BAD_REQUEST)
+        return Response(
+            {"extra_collection_request": _serialize_extra(extra)},
+            status=http_status.HTTP_201_CREATED,
+        )
+
+
+def _serialize_extra(extra):
+    return {
+        "unique_id": extra.unique_id,
+        "assignment_id": extra.assignment_id,
+        "status": extra.status,
+        "spare_capacity_kg": extra.spare_capacity_kg,
+        "note": extra.note,
+        "created_at": extra.created_at.isoformat() if extra.created_at else None,
+        "expires_at": extra.expires_at.isoformat() if extra.expires_at else None,
+        "reviewed_at": extra.reviewed_at.isoformat() if extra.reviewed_at else None,
+        "review_remarks": extra.review_remarks,
+        "assigned_stops": extra.assigned_stops or [],
+        # What the app should tell the crew to do next.
+        "next_action": {
+            extra.STATUS_PENDING: "wait",
+            extra.STATUS_ASSIGNED: "collect_assigned_stops",
+            extra.STATUS_NOT_ASSIGNED: "weighment",
+            extra.STATUS_EXPIRED: "weighment",
+        }.get(extra.status),
+    }
 
 
 def _serialize_request(retrip):

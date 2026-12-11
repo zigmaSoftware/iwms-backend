@@ -224,12 +224,15 @@ SECTIONS = (
             screen("vehicle-type", "Vehicle Type"),
             screen("vehicle-creation", "Vehicle Creation"),
             screen("fuels", "Fuel"),
+            screen("spare-categories", "Spare Category"),
+            screen("spare-items", "Spare Item"),
+            screen("spare-stocks", "Spare Stock"),
+            screen("spare-issues", "Spare Issue / Return"),
+            screen("vehicle-services", "Vehicle Service"),
         )),
         module("customers", "Customer Masters", (
             screen("customercreations", "Customer Creation"),
             screen("customer-access-configuration", "Customer App Access"),
-            # Reads the customer list (SCREEN_DEPENDENCIES lookup).
-            screen("apartment-list", "Apartment List", routes=()),
         ), url_module="customer-masters"),
     )),
     ("core-modules", (
@@ -279,10 +282,15 @@ SECTIONS = (
                 routes=("bin-collection-events", "operator-mobile/scan-bin"),
             ),
             screen("daily-trip-logs", "Daily Trip Logs"),
+            # Weighbridge readings split over a trip's secondary bins.
+            screen("trip-weighments", "Weighbridge Weighment Entry"),
             screen("wastecollections", "Household Collections"),
             screen("vehicle-breakdowns", "Vehicle Breakdown"),
             screen("trip-delay-reports", "Trip Delays"),
             screen("retrip-requests", "Re-Trip Requests"),
+            # A crew with spare room asking for nearby stops from other
+            # crews' trips: view = list, add = raise, edit = assign/decline.
+            screen("extra-collection-requests", "Extra Collection Requests"),
             screen("staff-notifications", "Staff Notifications (mobile app)"),
         )),
         module("complaint-ticket", "Complaint Management", (
@@ -319,6 +327,11 @@ SECTIONS = (
             screen("monthly-waste-comparison", "Monthly Waste Comparison"),
             # Shown in the sidebar under Complaint Management.
             screen("complaints-report", "Complaints Report"),
+            # Attendance punch / trip start -> first collection durations.
+            screen(
+                "trip-first-collection-delay", "Trip First Collection Delay",
+                actions=("view",),
+            ),
         )),
         # GPS pages served by an external tracker: no backend routes.
         module("fleet-reports", "Fleet & Reports", (

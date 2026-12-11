@@ -20,12 +20,16 @@ from datetime import date, time
 
 import pytest
 from decimal import Decimal
+from rest_framework.exceptions import ValidationError
 
 from app.models.masters.waste_masters.bins import Bins
 from app.models.masters.customer_masters.customercreation import CustomerCreation
 from app.models.core_modules.daily_operations.wastecollection import WasteCollection
 from app.models.masters.panchayat import Panchayat
 from app.models.core_modules.daily_operations.bin_collection_event import BinCollectionEvent
+from app.serializers.core_modules.daily_operations.bin_collection_event_serializer import (
+    BinCollectionEventSerializer,
+)
 from app.models.core_modules.schedule_setup.collection_point import Collection_point
 from app.models.core_modules.daily_operations.daily_trip_assignment import DailyTripAssignment
 from app.models.core_modules.daily_operations.daily_trip_collection_point import DailyTripCollectionPoint
@@ -371,6 +375,57 @@ class TestDailyTripHouseholdCollectionStatus:
 
 @pytest.mark.django_db
 class TestBinCollectionEventGeoAndStatus:
+    def test_gps_coordinates_are_optional_for_a_manual_event(self):
+        serializer = BinCollectionEventSerializer(
+            instance=BinCollectionEvent(status=BinCollectionEvent.STATUS_COLLECTED),
+            partial=True,
+        )
+
+        # Without a trip the event is still invalid, but not for missing GPS.
+        with pytest.raises(ValidationError) as error:
+            serializer.validate({})
+
+        assert "driver_latitude" not in error.value.detail
+        assert "driver_longitude" not in error.value.detail
+
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("driver_latitude", Decimal("90.000001")),
+            ("driver_longitude", Decimal("180.000001")),
+        ],
+    )
+    def test_gps_coordinate_outside_valid_range_is_rejected(self, field, value):
+        serializer = BinCollectionEventSerializer()
+
+        with pytest.raises(ValidationError) as error:
+            getattr(serializer, f"validate_{field}")(value)
+
+        assert "must be between" in str(error.value)
+
+    def test_gps_location_far_from_collection_point_is_accepted(
+        self, assignment, collection_point, bin_obj,
+    ):
+        # The 10 m collection radius was removed: the captured GPS location is
+        # recorded as-is, however far it is from the collection point.
+        stop = DailyTripCollectionPoint.objects.create(
+            trip_assignment_id=assignment.unique_id,
+            collection_point_id=collection_point.unique_id,
+            bin_id=bin_obj.unique_id,
+        )
+        serializer = BinCollectionEventSerializer()
+
+        attrs = serializer.validate({
+            "trip_assignment_id": assignment.unique_id,
+            "trip_collection_point_id": stop.unique_id,
+            "bin_id": bin_obj.unique_id,
+            # About 111 m north of this collection point.
+            "driver_latitude": Decimal("13.083700"),
+            "driver_longitude": Decimal("80.270700"),
+        })
+
+        assert attrs["driver_latitude"] == Decimal("13.083700")
+
     def test_geo_copied_from_trip_assignment(
         self, assignment, collection_point, bin_obj, waste_type_obj, ward, zone, panchayat,
     ):
