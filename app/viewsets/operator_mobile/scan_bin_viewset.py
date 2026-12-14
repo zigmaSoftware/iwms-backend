@@ -211,11 +211,9 @@ class ScanBinViewSet(ActionAuditMixin, viewsets.ViewSet):
         existing = DailyTripLog.objects.filter(
             trip_assignment_id=assignment.unique_id
         ).first()
-        log_status = (
-            DailyTripLog.LOG_STATUS_SUBMITTED
-            if total_weight > 0
-            else DailyTripLog.LOG_STATUS_DRAFT
-        )
+        # Collection completion creates an unverified log. Approval is a
+        # separate supervisor step, including when weighing happens later.
+        log_status = DailyTripLog.LOG_STATUS_UNVERIFIED
         remarks = (
             "Auto-generated from operator-mobile completion."
             if total_weight > 0
