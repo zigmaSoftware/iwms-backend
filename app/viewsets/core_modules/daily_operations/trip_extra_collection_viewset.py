@@ -49,7 +49,7 @@ from app.utils.filters import (
 from app.viewsets.superadmin_masters.company_scoped_viewset import CompanyScopedViewSet
 
 _TRUE = ("1", "true", "yes")
-_DETAIL_ACTIONS = ("retrieve", "nearby_stops", "assign", "decline")
+_DETAIL_ACTIONS = ("retrieve", "nearby_stops", "manual_stops", "assign", "decline")
 SCREEN = "extra-collection-requests"
 
 
@@ -149,6 +149,27 @@ class TripExtraCollectionRequestViewSet(ActionAuditMixin, CompanyScopedViewSet):
         extra = self._get_owned()
         return Response(service.nearby_stops(extra, radius_km=request.query_params.get("radius_km")))
 
+    def _allow_other_supervisors(self):
+        if self._is_platform_super_admin():
+            return True
+        permissions = getattr(self.request, 'resolved_permissions', {}) or {}
+        return 'edit' in permissions.get('schedule-operations', {}).get(SCREEN, [])
+
+    @action(detail=True, methods=['get'], url_path='manual-stops')
+    def manual_stops(self, request, unique_id=None):
+        from app.services.manual_extra_collection import candidates
+        extra = self._get_owned()
+        try:
+            page = max(1, int(request.query_params.get('page', 1)))
+        except (ValueError, TypeError):
+            return Response({'detail': 'Invalid page.'}, status=400)
+        return Response(candidates(
+            extra, reviewer=self._reviewer(), allow_other_supervisors=self._allow_other_supervisors(),
+            area=request.query_params.get('area', ''), ward=request.query_params.get('ward', ''),
+            query=request.query_params.get('term', '').strip(), page=page,
+            show_unavailable=request.query_params.get('show_unavailable') == 'true',
+        ))
+
     # ── decide ────────────────────────────────────────────────────────
 
     def _decide(self, fn, **kwargs):
@@ -169,7 +190,7 @@ class TripExtraCollectionRequestViewSet(ActionAuditMixin, CompanyScopedViewSet):
                 {"stop_ids": "Select at least one stop to assign."},
                 status=http_status.HTTP_400_BAD_REQUEST,
             )
-        return self._decide(service.assign_stops, stop_ids=stop_ids, remarks=request.data.get("remarks"))
+        return self._decide(service.assign_stops, stop_ids=stop_ids, remarks=request.data.get("remarks"), allow_other_supervisors=self._allow_other_supervisors())
 
     @action(detail=True, methods=["post"], url_path="decline")
     def decline(self, request, unique_id=None):

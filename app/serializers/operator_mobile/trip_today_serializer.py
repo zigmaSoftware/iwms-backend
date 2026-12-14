@@ -111,7 +111,36 @@ def bin_collection_photo_map(points, assignment_id):
     return result
 
 
+def extra_collection_history(assignment_id):
+    from app.models.core_modules.daily_operations.trip_extra_collection_request import TripExtraCollectionRequest
+    # A source trip can have several requests transferring work away. Keep
+    # the journal separate from actionable stops and collection totals.
+    rows = []
+    assignment = DailyTripAssignment.objects.filter(unique_id=assignment_id).first()
+    if assignment is None:
+        return rows
+    trip_ids = DailyTripAssignment.objects.filter(company_id=assignment.company_id, project_id=assignment.project_id, trip_date=assignment.trip_date).values_list('unique_id', flat=True)
+    for req in TripExtraCollectionRequest.objects.filter(assignment_id__in=trip_ids, status='Assigned', is_deleted=False):
+        for item in req.assigned_stops:
+            if item.get('source_assignment_id') == assignment_id:
+                rows.append({**item, 'target_assignment_id': req.assignment_id,
+                             'request_id': req.unique_id, 'reviewed_at': req.reviewed_at.isoformat() if req.reviewed_at else None,
+                             'reviewed_by_name': getattr(req.reviewed_by, 'employee_name', ''), 'remarks': req.review_remarks})
+    return rows
+
+
 class TripCollectionPointSerializer(serializers.Serializer):
+    extra_stop = serializers.SerializerMethodField()
+
+    def get_extra_stop(self, obj):
+        from app.models.core_modules.daily_operations.trip_extra_collection_request import TripExtraCollectionRequest
+        cache = self.context.setdefault('_extra_stop_cache', {})
+        if obj.trip_assignment_id not in cache:
+            cache[obj.trip_assignment_id] = {item['new_stop_id']: item
+                for req in TripExtraCollectionRequest.objects.filter(assignment_id=obj.trip_assignment_id, status='Assigned', is_deleted=False)
+                for item in req.assigned_stops}
+        return cache[obj.trip_assignment_id].get(obj.unique_id)
+
     before_image_url = serializers.SerializerMethodField()
     after_image_url = serializers.SerializerMethodField()
 
@@ -353,6 +382,11 @@ class _RetripRequestBriefSerializer(serializers.Serializer):
 
 
 class MyTripTodaySerializer(serializers.Serializer):
+    transferred_stops = serializers.SerializerMethodField()
+
+    def get_transferred_stops(self, obj):
+        return extra_collection_history(obj.unique_id)
+
     assignment_unique_id = serializers.CharField(source="unique_id")
     trip_date = serializers.DateField()
     status = serializers.CharField()
