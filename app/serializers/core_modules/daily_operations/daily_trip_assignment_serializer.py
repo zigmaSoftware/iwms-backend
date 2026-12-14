@@ -946,6 +946,10 @@ class DailyTripAssignmentSerializer(TenancyReadSerializerMixin, serializers.Mode
                     "customer_name": getattr(customer, "customer_name", None),
                     "building_no": getattr(customer, "building_no", None),
                     "street": getattr(customer, "street", None),
+                    "is_without_qr": bool(getattr(customer, "is_without_qr", False)),
+                    "is_bulkwaste_generator": bool(
+                        getattr(customer, "is_bulkwaste_generator", False)
+                    ),
                     "waste_types": [
                         {"unique_id": wid, "waste_type_name": customer_waste_type_names[wid]}
                         for wid in customer.get_waste_type_ids()

@@ -18,6 +18,8 @@ accepting an unusable reference photo silently would only surface as
 
 import os
 from datetime import datetime
+from uuid import uuid4
+from django.db import transaction
 
 from django.conf import settings
 from dateutil import parser
@@ -105,7 +107,11 @@ class RegisterViewSet(ActionAuditMixin, ViewSet):
             staff_id=staff.staff_unique_id
         ).first()
 
-        if existing:
+        replace = str(request.data.get("replace", "")).lower() in ("true", "1")
+        if replace and str(getattr(request.user, "staff_unique_id", "")) != str(staff.staff_unique_id):
+            return Response({"error": "You can only update your own attendance face."}, status=403)
+
+        if existing and not replace:
             # Handle potential binary data in image_path and qr_code_path
             image_value = existing.image_path
             qr_value = existing.qr_code_path
@@ -118,6 +124,8 @@ class RegisterViewSet(ActionAuditMixin, ViewSet):
 
             return Response({
                 "message": "Employee already registered",
+                "registered": True,
+                "updated": False,
                 "emp_id": emp_id,
                 "name": existing.name,
                 "department": existing.department,
@@ -165,8 +173,8 @@ class RegisterViewSet(ActionAuditMixin, ViewSet):
             staff._ensure_emp_id()
             staff.save(update_fields=["emp_id"])
 
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        qr_filename = generate_qr(emp_id, name, timestamp)
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + uuid4().hex[:12]
+        qr_filename = existing.qr_code_path if existing else generate_qr(emp_id, name, timestamp)
 
         # Only written once the photo has been accepted, so a rejected
         # registration leaves no orphan file behind.
@@ -180,26 +188,39 @@ class RegisterViewSet(ActionAuditMixin, ViewSet):
 
         relative_image_path = f"emp_image/{image_filename}"
 
-        emp = Employee.objects.create(
-            company_id=staff.company_id,
-            project_id=staff.project_id,
-            emp_id=staff.emp_id,
-            staff_id=staff.staff_unique_id,
-            name=name,
-            department=department,
-            image_path=relative_image_path,
-            qr_code_path=qr_filename,
-            dob=dob,
-            blood_group=blood_group,
-            face_embedding=reference.embedding,
-        )
+        try:
+            with transaction.atomic():
+                # Serialize enrollment/replacement for the same employee.
+                Staffcreation.objects.select_for_update().get(pk=staff.pk)
+                emp, created = Employee.objects.get_or_create(
+                    staff_id=staff.staff_unique_id,
+                    defaults=dict(
+                        company_id=staff.company_id, project_id=staff.project_id,
+                        emp_id=staff.emp_id, name=name, department=department,
+                        image_path=relative_image_path, qr_code_path=qr_filename,
+                        dob=dob, blood_group=blood_group,
+                        face_embedding=reference.embedding,
+                    ),
+                )
+                if not created and replace:
+                    emp.image_path = relative_image_path
+                    emp.face_embedding = reference.embedding
+                    emp.save(update_fields=["image_path", "face_embedding"])
+                elif not created:
+                    os.remove(image_path)
+        except Exception:
+            if os.path.exists(image_path):
+                os.remove(image_path)
+            raise
 
         return Response({
-            "message": "Employee registered successfully",
+            "message": "Face updated successfully" if replace and not created else "Employee registered successfully",
+            "registered": True,
+            "updated": replace and not created,
             "emp_id": emp_id,
             "name": emp.name,
             "department": emp.department,
-            "image": relative_image_path,
-            "qr": qr_filename,
+            "image": emp.image_path,
+            "qr": emp.qr_code_path,
             "provider": provider.name,
         })

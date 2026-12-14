@@ -237,6 +237,9 @@ ROLE_SCREEN_TEMPLATES = {
             # Raises its own extra-collection request (spare room after the
             # last stop) and follows the supervisor's answer.
             "extra-collection-requests": ["view", "add"],
+            # Weighbridge ticket from the app: trip-state + read-slip (OCR)
+            # + create. read-slip is a POST, so it needs "add".
+            "trip-weighments": ["view", "add"],
         },
         "attendance": {
             "attendance": ["view", "add", "edit"],
@@ -267,6 +270,7 @@ ROLE_SCREEN_TEMPLATES = {
             "staff-notifications": ["view", "add", "edit"],
             "retrip-requests": ["view"],
             "extra-collection-requests": ["view", "add"],
+            "trip-weighments": ["view", "add"],
         },
         "attendance": {
             "attendance": ["view", "add", "edit"],

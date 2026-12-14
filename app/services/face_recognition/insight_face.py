@@ -174,8 +174,10 @@ class InsightFaceProvider(FaceProvider):
     def health(self) -> tuple[bool, str | None]:
         if _load_model() is not None:
             return True, None
-        error = _model_error
-        return False, f"InsightFace model failed to load: {error}" if error else "not loaded"
+        return False, (
+            "Face registration is temporarily unavailable. "
+            "Please contact your administrator."
+        )
 
     # -- image handling -------------------------------------------------
 

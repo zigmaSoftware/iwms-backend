@@ -94,7 +94,10 @@ def find_assignments_for_operator_today(staff: Staffcreation):
     base = (
         DailyTripAssignment.objects
         .filter(trip_date=today, is_deleted=False)
-        .exclude(status=DailyTripAssignment.STATUS_CANCELLED)
+        .exclude(status__in=[
+            DailyTripAssignment.STATUS_CANCELLED,
+            DailyTripAssignment.STATUS_EXPIRED,
+        ])
         .order_by("scheduled_time", "unique_id")
     )
 
@@ -131,17 +134,27 @@ def assignment_is_finished(assignment: DailyTripAssignment) -> bool:
     )
 
 
+def _assignment_holds_stop_type(assignment, collection_type):
+    from app.models.core_modules.schedule_setup.trip_plan import TripPlan
+
+    if collection_type == TripPlan.COLLECTION_TYPE_BIN:
+        return assignment.trip_collection_points.filter(is_deleted=False).exists()
+    return assignment.trip_household_collections.filter(
+        is_deleted=False, collection_type=collection_type
+    ).exists()
+
+
 def find_active_assignment_for_operator(
     staff: Staffcreation,
     collection_type: str | None = None,
 ) -> DailyTripAssignment:
     """The trip this staff is currently working.
 
-    `collection_type` narrows the search to one kind of trip (bin / household /
-    bulk). Sequencing is per TYPE: a crew's bin trips run one after another, but
-    an open household trip must not become the answer for a bin scan. When no
-    trip of that type exists the filter is ignored, so assignments without a
-    trip plan still resolve.
+    `collection_type` narrows the search to trips that HOLD stops of that kind
+    (bin / household / bulk). A trip plan can mix stop types, so the plan's own
+    `collection_type` is only its default and cannot be used here. When no
+    trip holds that kind of stop the filter is ignored, so assignments without
+    a trip plan still resolve.
     """
     # The driver ("captain") and operator apps were merged — one phone per
     # vehicle — so a trip belongs to this staff member whether they are the
@@ -158,8 +171,7 @@ def find_active_assignment_for_operator(
     if collection_type:
         of_type = [
             candidate for candidate in candidates
-            if getattr(candidate.trip_plan, "collection_type", None)
-            == collection_type
+            if _assignment_holds_stop_type(candidate, collection_type)
         ]
         if of_type:
             candidates = of_type

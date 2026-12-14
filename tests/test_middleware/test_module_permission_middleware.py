@@ -535,3 +535,28 @@ def test_permission_payload_has_import_and_export_flags():
     assert {"import", "export"} <= set(ACTION_KEYS)
     assert base_action_map()["import"] is False
     assert base_action_map()["export"] is False
+
+
+def test_grievance_status_actions_require_edit_not_ticket_creation(monkeypatch):
+    from app.viewsets.core_modules.complaint_management.ticket_viewset import ComplaintTicketViewSet
+
+    for action in ('status', 'escalate', 'resolve', 'reopen', 'assign'):
+        path = f'/api/v1/complaint-ticket/tickets/T1/{action}/'
+        allowed, _ = _run_as(monkeypatch, {'complaint-ticket': {'tickets': ['view', 'edit']}},
+                             'post', path, ComplaintTicketViewSet)
+        denied, _ = _run_as(monkeypatch, {'complaint-ticket': {'tickets': ['view', 'add']}},
+                            'post', path, ComplaintTicketViewSet)
+        assert allowed == 200
+        assert denied == 403
+
+
+def test_extra_stop_inbox_requires_its_own_grant(monkeypatch):
+    from app.viewsets.core_modules.daily_operations.trip_extra_collection_viewset import TripExtraCollectionRequestViewSet
+
+    path = '/api/v1/schedule-operations/extra-collection-requests/'
+    allowed, _ = _run_as(monkeypatch, {'schedule-operations': {'extra-collection-requests': ['view']}},
+                         'get', path, TripExtraCollectionRequestViewSet)
+    denied, _ = _run_as(monkeypatch, ASSIGNMENT_EDITOR,
+                        'get', path, TripExtraCollectionRequestViewSet)
+    assert allowed == 200
+    assert denied == 403
