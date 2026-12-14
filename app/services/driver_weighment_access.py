@@ -13,7 +13,7 @@ from app.models.superadmin.staff_management.staff_access_configuration import (
 )
 
 
-def ensure_weighment_catalog():
+def ensure_weighment_catalog(screen_name='trip-weighments', source_name='bin-collection-events', action_names=('view', 'add')):
     from django.db.models import Max
     from app.models.superadmin.screen_management.mainscreen import MainScreen
     from app.models.superadmin.screen_management.companyuserscreenpermission import CompanyUserScreenPermission
@@ -22,17 +22,17 @@ def ensure_weighment_catalog():
     if main is None:
         return None
     screen, _ = UserScreen.objects.get_or_create(
-        userscreen_name='trip-weighments',
-        defaults=dict(mainscreen_id=main.unique_id, folder_name='trip-weighments',
-                      icon_name='trip-weighments', is_active=True, is_deleted=False,
+        userscreen_name=screen_name,
+        defaults=dict(mainscreen_id=main.unique_id, folder_name=screen_name,
+                      icon_name=screen_name, is_active=True, is_deleted=False,
                       order_no=(UserScreen.objects.filter(mainscreen_id=main.unique_id).aggregate(n=Max('order_no'))['n'] or 0) + 1),
     )
     # Mirror the bin-event capability at the same company/project boundary.
     # Existing inactive/deleted weighment grants remain explicit revocations.
-    bins = UserScreen.objects.filter(userscreen_name='bin-collection-events', is_deleted=False).first()
+    bins = UserScreen.objects.filter(userscreen_name=source_name, is_deleted=False).first()
     if bins is None:
         return screen
-    action_ids = list(UserScreenAction.objects.filter(variable_name__in=['view', 'add'], is_active=True, is_deleted=False).values_list('unique_id', flat=True))
+    action_ids = list(UserScreenAction.objects.filter(variable_name__in=action_names, is_active=True, is_deleted=False).values_list('unique_id', flat=True))
     sources = CompanyUserScreenPermission.objects.filter(
         userscreen_id=bins.unique_id, permission_type='screen',
         userscreenaction_id__in=action_ids, is_active=True, is_deleted=False,
