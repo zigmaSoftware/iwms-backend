@@ -3,6 +3,7 @@ from django.conf import settings
 from rest_framework import serializers
 
 from app.models.core_modules.daily_operations.daily_trip_assignment import DailyTripAssignment
+from app.models.core_modules.daily_operations.bin_collection_event import BinCollectionEvent
 from app.models.core_modules.daily_operations.daily_trip_collection_point import (
     DailyTripCollectionPoint,
 )
@@ -93,7 +94,41 @@ class _BinBriefSerializer(serializers.Serializer):
     bin_capacity = serializers.IntegerField()
 
 
+def bin_collection_photo_map(points, assignment_id):
+    """Latest collected event per stop, fetched once for a page of bins."""
+    ids = [p.unique_id for p in points if p.is_collected]
+    if not ids:
+        return {}
+    events = BinCollectionEvent.objects.filter(
+        trip_assignment_id=assignment_id,
+        trip_collection_point_id__in=ids,
+        status=BinCollectionEvent.STATUS_COLLECTED,
+        is_deleted=False,
+    ).order_by('-created_at')
+    result = {}
+    for event in events:
+        result.setdefault(event.trip_collection_point_id, event)
+    return result
+
+
 class TripCollectionPointSerializer(serializers.Serializer):
+    before_image_url = serializers.SerializerMethodField()
+    after_image_url = serializers.SerializerMethodField()
+
+    def _photo_url(self, obj, field):
+        event = self.context.get('bin_photos', {}).get(obj.unique_id)
+        image = getattr(event, field, None)
+        if not image:
+            return None
+        request = self.context.get('request')
+        return request.build_absolute_uri(image.url) if request else image.url
+
+    def get_before_image_url(self, obj):
+        return self._photo_url(obj, 'status_evidence_image')
+
+    def get_after_image_url(self, obj):
+        return self._photo_url(obj, 'after_image')
+
     unique_id = serializers.CharField()
     sequence = serializers.IntegerField()
     is_collected = serializers.BooleanField()
@@ -478,7 +513,10 @@ class MyTripTodaySerializer(serializers.Serializer):
             .filter(is_deleted=False)
             .order_by("sequence")[:STOPS_PAGE_SIZE]
         )
-        return TripCollectionPointSerializer(children, many=True).data
+        return TripCollectionPointSerializer(
+            children, many=True,
+            context={**self.context, 'bin_photos': bin_collection_photo_map(children, obj.unique_id)},
+        ).data
 
     def get_household_collections(self, obj):
         if not self._has_screen_permission(

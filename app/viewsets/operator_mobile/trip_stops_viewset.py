@@ -25,6 +25,7 @@ from app.serializers.operator_mobile.trip_today_serializer import (
     HouseholdCollectionSerializer,
     STOPS_PAGE_SIZE,
     TripCollectionPointSerializer,
+    bin_collection_photo_map,
 )
 from app.viewsets.operator_mobile.helpers import (
     OperatorFlowError,
@@ -37,6 +38,7 @@ STOP_TYPES = {
         "trip_collection_points",
         DailyTripCollectionPoint,
         TripCollectionPointSerializer,
+    bin_collection_photo_map,
         (),
     ),
     "household": (
@@ -136,6 +138,11 @@ class TripStopsViewSet(ActionAuditMixin, viewsets.ViewSet):
             "page_size": STOPS_PAGE_SIZE,
             "has_next": end < count,
             "results": serializer_cls(
-                page_items, many=True, context={"request": request}
+                page_items, many=True,
+                context={
+                    "request": request,
+                    **({"bin_photos": bin_collection_photo_map(page_items, assignment.unique_id)}
+                       if stop_type == "bin" else {}),
+                }
             ).data,
         })

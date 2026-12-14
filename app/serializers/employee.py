@@ -29,6 +29,15 @@ class StaffOfficeSerializer(TenancyReadSerializerMixin, serializers.ModelSeriali
     )
     photo = serializers.SerializerMethodField()
 
+    attendance_reg_image = serializers.SerializerMethodField()
+    has_registered_face = serializers.SerializerMethodField()
+
+    def get_attendance_reg_image(self, obj):
+        return self.get_photo(obj)
+
+    def get_has_registered_face(self, obj):
+        return bool(self.get_photo(obj))
+
     class Meta:
         model = Staffcreation
         fields = [
@@ -44,6 +53,8 @@ class StaffOfficeSerializer(TenancyReadSerializerMixin, serializers.ModelSeriali
             "site_name",
             "doj",
             "photo",
+            "attendance_reg_image",
+            "has_registered_face",
             "personal",
         ]
 

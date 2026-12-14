@@ -221,6 +221,14 @@ class ComplaintTicketViewSet(BulkUploadMixin, AuditViewSetMixin, CompanyScopedVi
     AUDIT_MODULE = "complaint-ticket"
     AUDIT_ENDPOINT = "tickets"
 
+    @staticmethod
+    def permission_action_for_request(request, default_action):
+        if request.method == "POST" and request.path.rstrip("/").split("/")[-1] in {
+            "status", "escalate", "resolve", "reopen", "assign",
+        }:
+            return "edit"
+        return default_action
+
     def get_serializer_class(self):
         if self.action == "retrieve":
             return ComplaintTicketDetailSerializer
