@@ -12,6 +12,7 @@ from app.viewsets.operator_mobile.helpers import (
     OperatorFlowError,
     resolve_operator_staff,
 )
+from app.serializers.operator_mobile.trip_today_serializer import weighbridge_allocated_stop_ids
 
 
 def _serialize_summary(assignment: DailyTripAssignment) -> dict:
@@ -20,6 +21,10 @@ def _serialize_summary(assignment: DailyTripAssignment) -> dict:
     collected = sum(1 for c in children if c.is_collected)
     total_weight = sum(
         (c.collected_weight_kg or Decimal("0")) for c in children
+    )
+    total_weight += sum(
+        (h.collected_weight_kg or Decimal("0"))
+        for h in assignment.trip_household_collections.filter(is_deleted=False)
     )
     panchayat_id = assignment.panchayat_id
     waste_type_id = assignment.primary_waste_type
@@ -59,22 +64,27 @@ def _serialize_summary(assignment: DailyTripAssignment) -> dict:
     }
 
 
-def _serialize_event(event: BinCollectionEvent) -> dict:
+def _serialize_event(event: BinCollectionEvent, allocated_ids=None, bins=None, collection_points=None) -> dict:
+    bin_obj = (bins or {}).get(event.bin_id)
+    point = (collection_points or {}).get(event.collection_point_id)
     return {
         "unique_id": event.unique_id,
-        "event_at": event.event_at.isoformat(),
-        "collected_weight_kg": str(event.collected_weight_kg),
-        "scanned_qr": event.scanned_qr,
+        "event_at": event.created_at.isoformat(),
+        "event_type": event.status,
+        "status_reason": event.status_reason,
+        "collected_weight_kg": str(event.collected_weight_kg) if event.collected_weight_kg is not None else None,
+        "weight_source": ('weighbridge_allocated' if event.trip_collection_point_id in (allocated_ids or set()) else 'collection') if event.collected_weight_kg is not None else None,
+        "scanned_qr": getattr(bin_obj, 'bin_qr', None) or event.bin_id,
         "bin": {
             "unique_id": event.bin_id,
-            "bin_name": None,  # Would need separate query to fetch
+            "bin_name": getattr(bin_obj, 'bin_name', None),
         },
         "collection_point": {
             "unique_id": event.collection_point_id,
-            "name": None,  # Would need separate query to fetch
+            "name": getattr(point, 'cp_name', None),
         },
-        "latitude": str(event.latitude) if event.latitude is not None else None,
-        "longitude": str(event.longitude) if event.longitude is not None else None,
+        "latitude": str(event.driver_latitude) if event.driver_latitude is not None else None,
+        "longitude": str(event.driver_longitude) if event.driver_longitude is not None else None,
         "notes": event.notes,
     }
 
@@ -156,9 +166,9 @@ class TripHistoryViewSet(viewsets.ViewSet):
         events_qs = (
             BinCollectionEvent.objects
             .filter(trip_assignment_id=assignment.unique_id, is_deleted=False)
-            .order_by("event_at")
+            .order_by("created_at")
         )
-        summary["events"] = [_serialize_event(e) for e in events_qs]
+        allocated_ids = weighbridge_allocated_stop_ids(assignment.unique_id)
 
         cps = (
             assignment.trip_collection_points
@@ -176,6 +186,7 @@ class TripHistoryViewSet(viewsets.ViewSet):
         bins = {
             b.unique_id: b for b in Bins.objects.filter(unique_id__in=bin_ids)
         }
+        summary["events"] = [_serialize_event(e, allocated_ids, bins, collection_points) for e in events_qs]
 
         summary["collection_points"] = [
             {
@@ -187,6 +198,7 @@ class TripHistoryViewSet(viewsets.ViewSet):
                 "collected_weight_kg": (
                     str(cp.collected_weight_kg) if cp.collected_weight_kg is not None else None
                 ),
+                "weight_source": ('weighbridge_allocated' if cp.unique_id in allocated_ids else 'collection') if cp.collected_weight_kg is not None else None,
                 "collection_point": {
                     "unique_id": cp.collection_point_id,
                     "name": collection_points.get(cp.collection_point_id).cp_name if collection_points.get(cp.collection_point_id) else None,
