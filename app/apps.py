@@ -21,10 +21,22 @@ class ApiConfig(AppConfig):
             except Exception:
                 pass
 
+        def repair_driver_weighment_access(sender, **kwargs):
+            if sender.name != self.name:
+                return
+            from app.services.driver_weighment_access import ensure_driver_weighment_access
+            ensure_driver_weighment_access()
+
         post_migrate.connect(
             sync_userscreen_columns_after_migrate,
             sender=self,
             dispatch_uid="app.sync_userscreen_columns_after_migrate",
+        )
+
+        post_migrate.connect(
+            repair_driver_weighment_access,
+            sender=self,
+            dispatch_uid="app.repair_driver_weighment_access",
         )
 
         # DB Change Audit: tag Django's own connections so the triggers skip

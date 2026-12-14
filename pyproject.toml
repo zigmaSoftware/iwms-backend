@@ -27,6 +27,14 @@ dependencies = [
     "python-dotenv>=1.2.2",
     "dotenv>=0.9.9",
     "xlsxwriter>=3.1,<4",
+    # Required when FACE_RECOGNITION_PROVIDER=insightface. Keep this list in
+    # step with requirements.txt so `uv sync` produces a working attendance
+    # environment instead of a server that starts but cannot register faces.
+    "insightface>=2.0,<3.0",
+    "onnxruntime>=1.19",
+    "opencv-python-headless>=4.10",
+    "numpy>=1.26",
+    "ml-dtypes>=0.5",
 ]
 
 [dependency-groups]

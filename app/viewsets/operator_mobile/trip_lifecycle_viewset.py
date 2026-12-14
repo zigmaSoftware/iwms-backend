@@ -118,11 +118,29 @@ class TripLifecycleViewSet(ActionAuditMixin, viewsets.ViewSet):
                 {"code": "TRIP_CANCELLED", "detail": "This trip was cancelled."},
                 status=http_status.HTTP_409_CONFLICT,
             )
+        if assignment.status == DailyTripAssignment.STATUS_EXPIRED:
+            return Response(
+                {"code": "TRIP_EXPIRED", "detail": "This trip expired at the end of its service day."},
+                status=http_status.HTTP_409_CONFLICT,
+            )
         if assignment.blocked_by_vehicle_breakdown():
             return Response(
                 {
                     "code": "VEHICLE_BREAKDOWN",
                     "detail": "This vehicle is under breakdown. Contact your supervisor.",
+                },
+                status=http_status.HTTP_409_CONFLICT,
+            )
+        # Same rule as the web status change: one trip at a time per vehicle
+        # and crew, in scheduled order. A trip already running is never blocked.
+        blocker = assignment.collection_blocking_assignment()
+        if blocker:
+            label = getattr(blocker.trip_plan, "display_code", None) or blocker.unique_id
+            return Response(
+                {
+                    "code": "TRIP_BLOCKED",
+                    "detail": f"Finish trip {label} first.",
+                    "blocking_assignment_id": blocker.unique_id,
                 },
                 status=http_status.HTTP_409_CONFLICT,
             )
