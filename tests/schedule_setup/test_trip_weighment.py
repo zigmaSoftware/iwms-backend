@@ -13,6 +13,7 @@ from app.services.trip_weighment_service import (
     create_weighment,
     delete_weighment,
     split_equally,
+    update_weighment,
     weighing_state,
 )
 
@@ -72,6 +73,42 @@ def test_split_equally_adds_up_exactly():
     shares = split_equally(Decimal("100.00"), 3)
     assert shares == [Decimal("33.33"), Decimal("33.33"), Decimal("33.34")]
     assert sum(shares) == Decimal("100.00")
+
+
+@pytest.mark.django_db
+def test_allocated_weights_reach_today_history_and_revert_on_delete(company, project):
+    from app.serializers.operator_mobile.trip_today_serializer import MyTripTodaySerializer, TripCollectionPointSerializer
+    from app.viewsets.operator_mobile.trip_history_viewset import _serialize_event, _serialize_summary
+
+    trip = _trip(company, project)
+    points = [_bin(trip, seq) for seq in range(1, 26)]
+    today = MyTripTodaySerializer(context={})
+    point_serializer = TripCollectionPointSerializer(context={})
+    assert Decimal(today.get_total_collected_weight_kg(trip)) == Decimal('0')
+
+    weighment = _weigh(trip, weighment_type='PLANT', net_weight_kg='100')
+    points[24].refresh_from_db()
+    assert Decimal(today.get_total_collected_weight_kg(trip)) == Decimal('100')
+    assert today.get_weighment_revision(trip)
+    assert point_serializer.get_weight_source(points[24]) == 'weighbridge_allocated'
+    assert Decimal(_serialize_summary(trip)['total_weight_kg']) == Decimal('100')
+    event = BinCollectionEvent.objects.get(trip_collection_point_id=points[24].unique_id)
+    assert _serialize_event(event, {points[24].unique_id})['collected_weight_kg'] == '4.00'
+
+    weighment = update_weighment(weighment, {
+        'weighment_type': 'PLANT', 'net_weight_kg': '125',
+    })
+    points[24].refresh_from_db()
+    assert Decimal(today.get_total_collected_weight_kg(trip)) == Decimal('125')
+    assert points[24].collected_weight_kg == Decimal('5.00')
+
+    delete_weighment(weighment)
+    points[24].refresh_from_db()
+    event.refresh_from_db()
+    assert Decimal(today.get_total_collected_weight_kg(trip)) == Decimal('0')
+    assert today.get_weighment_revision(trip) is None
+    assert TripCollectionPointSerializer(context={}).get_weight_source(points[24]) is None
+    assert _serialize_event(event)['collected_weight_kg'] is None
 
 
 @pytest.mark.django_db
@@ -389,6 +426,33 @@ def test_collected_bin_event_without_weight_is_accepted_then_weighed(
     tcp.refresh_from_db()
     assert tcp.collected_weight_kg == Decimal("420.00")
     assert BinCollectionEvent.objects.get(trip_collection_point_id=tcp.unique_id).collected_weight_kg == Decimal("420.00")
+
+
+@pytest.mark.django_db
+def test_operator_history_reads_weighbridge_weight_without_event_field_errors(api_trip, operator):
+    from app.viewsets.operator_mobile.trip_history_viewset import TripHistoryViewSet
+    from app.models.superadmin.role_management.staffUserType import StaffUserType
+    from app.models.superadmin.staff_management.staffcreation import Staffcreation
+
+    assignment, tcp = api_trip
+    role = StaffUserType.objects.create(name='Company Operator')
+    Staffcreation.objects.filter(pk=operator.pk).update(staffusertype_id=role.unique_id)
+    operator.refresh_from_db()
+    BinCollectionEvent.objects.create(
+        trip_assignment_id=assignment.unique_id,
+        trip_collection_point_id=tcp.unique_id,
+        collection_point_id=tcp.collection_point_id,
+        bin_id=tcp.bin_id,
+        status=BinCollectionEvent.STATUS_COLLECTED,
+    )
+    _weigh(assignment, weighment_type='PLANT', net_weight_kg='420')
+    request = APIRequestFactory().get('/operator-mobile/trip-history/'+assignment.unique_id+'/')
+    force_authenticate(request, user=operator)
+    response = TripHistoryViewSet.as_view({'get': 'retrieve'})(request, unique_id=assignment.unique_id)
+    assert response.status_code == 200, response.data
+    assert Decimal(response.data['total_weight_kg']) == Decimal('420')
+    assert response.data['collection_points'][0]['weight_source'] == 'weighbridge_allocated'
+    assert response.data['events'][0]['collected_weight_kg'] == '420.00'
 
 
 @pytest.mark.django_db

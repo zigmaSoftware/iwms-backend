@@ -1,4 +1,7 @@
+from decimal import Decimal
+
 from django.conf import settings
+from django.db.models import Sum
 
 from rest_framework import serializers
 
@@ -19,6 +22,17 @@ from app.models.core_modules.daily_operations.daily_trip_household_collection im
 # TripStopsViewSet (operator-mobile/trip-stops/<assignment_id>/...), 20 at a
 # time, only as the driver actually scrolls to them.
 STOPS_PAGE_SIZE = 20
+
+
+def weighbridge_allocated_stop_ids(assignment_id):
+    """Stops whose current weight was assigned from an active weighment."""
+    from app.models.core_modules.daily_operations.trip_weighment import TripWeighmentAllocation
+
+    return set(TripWeighmentAllocation.objects.filter(
+        weighment__trip_assignment_id=assignment_id,
+        weighment__is_deleted=False,
+        kept_existing_weight=False,
+    ).values_list('trip_collection_point_id', flat=True))
 
 
 def _stop_counts(stops):
@@ -131,6 +145,15 @@ def extra_collection_history(assignment_id):
 
 class TripCollectionPointSerializer(serializers.Serializer):
     extra_stop = serializers.SerializerMethodField()
+    weight_source = serializers.SerializerMethodField()
+
+    def get_weight_source(self, obj):
+        if obj.collected_weight_kg is None:
+            return None
+        cache = self.context.setdefault('_weighbridge_stop_cache', {})
+        if obj.trip_assignment_id not in cache:
+            cache[obj.trip_assignment_id] = weighbridge_allocated_stop_ids(obj.trip_assignment_id)
+        return 'weighbridge_allocated' if obj.unique_id in cache[obj.trip_assignment_id] else 'collection'
 
     def get_extra_stop(self, obj):
         from app.models.core_modules.daily_operations.trip_extra_collection_request import TripExtraCollectionRequest
@@ -383,6 +406,18 @@ class _RetripRequestBriefSerializer(serializers.Serializer):
 
 class MyTripTodaySerializer(serializers.Serializer):
     transferred_stops = serializers.SerializerMethodField()
+    total_collected_weight_kg = serializers.SerializerMethodField()
+    weighment_revision = serializers.SerializerMethodField()
+
+    def get_total_collected_weight_kg(self, obj):
+        bins = obj.trip_collection_points.filter(is_deleted=False).aggregate(v=Sum('collected_weight_kg'))['v'] or Decimal('0')
+        households = obj.trip_household_collections.filter(is_deleted=False).aggregate(v=Sum('collected_weight_kg'))['v'] or Decimal('0')
+        return str(bins + households)
+
+    def get_weighment_revision(self, obj):
+        from app.models.core_modules.daily_operations.trip_weighment import TripWeighment
+        latest = TripWeighment.objects.filter(trip_assignment_id=obj.unique_id, is_deleted=False).order_by('-updated_at').values_list('updated_at', flat=True).first()
+        return latest.isoformat() if latest else None
 
     def get_transferred_stops(self, obj):
         return extra_collection_history(obj.unique_id)
