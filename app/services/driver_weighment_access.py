@@ -13,7 +13,44 @@ from app.models.superadmin.staff_management.staff_access_configuration import (
 )
 
 
+def ensure_weighment_catalog():
+    from django.db.models import Max
+    from app.models.superadmin.screen_management.mainscreen import MainScreen
+    from app.models.superadmin.screen_management.companyuserscreenpermission import CompanyUserScreenPermission
+
+    main = MainScreen.objects.filter(mainscreen_name='schedule-operations', is_deleted=False).first()
+    if main is None:
+        return None
+    screen, _ = UserScreen.objects.get_or_create(
+        userscreen_name='trip-weighments',
+        defaults=dict(mainscreen_id=main.unique_id, folder_name='trip-weighments',
+                      icon_name='trip-weighments', is_active=True, is_deleted=False,
+                      order_no=(UserScreen.objects.filter(mainscreen_id=main.unique_id).aggregate(n=Max('order_no'))['n'] or 0) + 1),
+    )
+    # Mirror the bin-event capability at the same company/project boundary.
+    # Existing inactive/deleted weighment grants remain explicit revocations.
+    bins = UserScreen.objects.filter(userscreen_name='bin-collection-events', is_deleted=False).first()
+    if bins is None:
+        return screen
+    action_ids = list(UserScreenAction.objects.filter(variable_name__in=['view', 'add'], is_active=True, is_deleted=False).values_list('unique_id', flat=True))
+    sources = CompanyUserScreenPermission.objects.filter(
+        userscreen_id=bins.unique_id, permission_type='screen',
+        userscreenaction_id__in=action_ids, is_active=True, is_deleted=False,
+    )
+    for source in sources:
+        identity = dict(company_id=source.company_id, project_id=source.project_id,
+                        userscreen_id=screen.unique_id, userscreenaction_id=source.userscreenaction_id,
+                        permission_type='screen')
+        if not CompanyUserScreenPermission.objects.filter(**identity).exists():
+            CompanyUserScreenPermission.objects.create(
+                **identity, mainscreen_id=screen.mainscreen_id, order_no=source.order_no,
+                is_active=True, is_deleted=False,
+            )
+    return screen
+
+
 def ensure_driver_weighment_access():
+    ensure_weighment_catalog()
     driver = AppModule.objects.filter(surface_key='driver', is_deleted=False, is_active=True).first()
     screen = UserScreen.objects.filter(userscreen_name='trip-weighments', is_deleted=False, is_active=True).first()
     if driver is None or screen is None:
