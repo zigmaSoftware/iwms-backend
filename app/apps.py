@@ -26,6 +26,8 @@ class ApiConfig(AppConfig):
                 return
             from app.services.driver_weighment_access import ensure_driver_weighment_access
             ensure_driver_weighment_access()
+            from app.services.extra_collection_access import ensure_extra_collection_access
+            ensure_extra_collection_access()
 
         post_migrate.connect(
             sync_userscreen_columns_after_migrate,
