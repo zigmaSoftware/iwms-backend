@@ -123,7 +123,13 @@ def _crew_of(assignment):
     template = assignment.alt_staff_template or assignment.staff_template
     if template is None:
         return []
-    return [staff for staff in (template.driver, template.operator) if staff is not None]
+    crew = [staff for staff in (template.driver, template.operator) if staff is not None]
+    from app.models.superadmin.staff_management.staffcreation import Staffcreation
+    extra_ids = getattr(template, 'extra_operator_id', None) or []
+    if isinstance(extra_ids, str):
+        extra_ids = [value for value in extra_ids.split(',') if value]
+    crew.extend(Staffcreation.objects.filter(staff_unique_id__in=extra_ids, is_deleted=False))
+    return list({staff.staff_unique_id: staff for staff in crew}.values())
 
 
 def _supervisor_of(assignment):
@@ -185,7 +191,20 @@ def _notify(recipients, notification_type, title, body, data):
         if staff is None or staff.staff_unique_id in seen:
             continue
         seen.add(staff.staff_unique_id)
-        notify_staff(staff, notification_type, title, body, data=data)
+        # Persist the inbox entry with the assignment, send push after commit.
+        notification = StaffNotification.objects.create(
+            recipient_staff_id=staff.staff_unique_id, notification_type=notification_type,
+            title=title, message=body, data=data,
+        )
+        def push(recipient=staff, payload=dict(data)):
+            from app.services.push_notification_service import send_push_to_staff
+            try:
+                send_push_to_staff(recipient, title=title, body=body,
+                                   data={**payload, 'type': notification_type})
+            except Exception:
+                import logging
+                logging.getLogger(__name__).exception('Extra collection push failed; inbox record retained')
+        transaction.on_commit(push)
 
 
 def _request_data(request, event, **extra):
@@ -601,9 +620,9 @@ def _resolve_stops(stop_ids):
     if not stop_ids:
         raise ExtraCollectionError("Select at least one stop to assign.")
     found = {}
-    for stop in DailyTripCollectionPoint.objects.filter(unique_id__in=stop_ids, is_deleted=False):
+    for stop in DailyTripCollectionPoint.objects.filter(unique_id__in=stop_ids):
         found[stop.unique_id] = (STOP_TYPE_BIN, stop)
-    for stop in DailyTripHouseholdCollection.objects.filter(unique_id__in=stop_ids, is_deleted=False):
+    for stop in DailyTripHouseholdCollection.objects.filter(unique_id__in=stop_ids):
         found[stop.unique_id] = (STOP_TYPE_HOUSEHOLD, stop)
     missing = [s for s in stop_ids if s not in found]
     if missing:
@@ -626,7 +645,6 @@ def _copy_bin(stop, target, sequence):
         trip_assignment_id=target.unique_id,
         collection_point_id=stop.collection_point_id,
         bin_id=stop.bin_id,
-        is_deleted=False,
     ).exists()
     if clash:
         raise ExtraCollectionError("A selected bin is already on the requesting crew's trip.")
@@ -698,7 +716,7 @@ def _stop_name(stop_type, stop):
     return getattr(customer, "customer_name", None) or stop.unique_id
 
 
-def assign_stops(request, *, reviewed_by, stop_ids, remarks=None):
+def assign_stops(request, *, reviewed_by, stop_ids, remarks=None, allow_other_supervisors=False):
     """"Assign": move the chosen stops onto the requester's running trip.
 
     Each stop must still be pending on another open trip of the same day,
@@ -708,26 +726,90 @@ def assign_stops(request, *, reviewed_by, stop_ids, remarks=None):
     Returns the updated request.
     """
     _raise_if_expired(request)
-    return _assign_stops(request, reviewed_by=reviewed_by, stop_ids=stop_ids, remarks=remarks)
+    return _assign_stops(request, reviewed_by=reviewed_by, stop_ids=stop_ids, remarks=remarks, allow_other_supervisors=allow_other_supervisors)
 
 
 @transaction.atomic
-def _assign_stops(request, *, reviewed_by, stop_ids, remarks):
-    stop_ids, found = _resolve_stops(stop_ids)
+def _assign_stops(request, *, reviewed_by, stop_ids, remarks, allow_other_supervisors=False):
+    from app.services import manual_extra_collection as manual
+    from app.models.masters.waste_masters.bins import Bins
+    from app.models.core_modules.schedule_setup.collection_point import Collection_point
+    from types import SimpleNamespace
+
+    selections = list(dict.fromkeys(str(s).strip() for s in stop_ids if str(s).strip()))
+    if not selections or len(selections) > 50:
+        raise ExtraCollectionError("Select between 1 and 50 stops.")
+    manual_ids = [s[4:] for s in selections if s.startswith('bin:')]
+    existing_ids = [s for s in selections if not s.startswith('bin:')]
+    stop_ids, found = _resolve_stops(existing_ids) if existing_ids else ([], {})
+    original_selections = sorted(selections)
 
     # Lock every trip involved in one fixed order before anything else.
-    trip_ids = sorted({request.assignment_id, *(s.trip_assignment_id for _, s in found.values())})
+    target_before_lock = request.assignment
+    if target_before_lock is None:
+        raise ExtraCollectionUnavailable("The receiving trip no longer exists.")
+    # Serialize every affected daily trip before locking bins and stop rows.
+    # This also covers a manual master bin that acquired an assignment while
+    # the selection page was open.
+    trip_ids = sorted(set(DailyTripAssignment.objects.filter(
+        company_id=target_before_lock.company_id, project_id=target_before_lock.project_id,
+        trip_date=target_before_lock.trip_date, is_deleted=False,
+    ).values_list('unique_id', flat=True)) | {request.assignment_id, *(s.trip_assignment_id for _, s in found.values())})
     trips = {}
     for trip_id in trip_ids:
         trips[trip_id] = _lock_assignment(trip_id)
 
+    request = TripExtraCollectionRequest.objects.select_for_update().get(pk=request.pk)
+    if request.status == TripExtraCollectionRequest.STATUS_ASSIGNED:
+        previous = sorted({item.get('selection_id', item.get('source_stop_id')) for item in request.assigned_stops})
+        if previous == original_selections:
+            return request
     request = _lock_open_request(request)
     target = trips.get(request.assignment_id)
     if target is None or target.status != DailyTripAssignment.STATUS_IN_PROGRESS:
         raise ExtraCollectionUnavailable("The requesting crew's trip is no longer running.")
 
+    reason = manual.target_reason(target)
+    if reason:
+        raise ExtraCollectionUnavailable(reason)
+    bin_ids = sorted(set(manual_ids) | {s.bin_id for kind, s in found.values() if kind == STOP_TYPE_BIN})
+    master_bins = {b.unique_id: b for b in Bins.objects.select_for_update().filter(unique_id__in=bin_ids).order_by('unique_id')}
+    context_trips, context_stops, events = manual.state_context(target)
+    new_bins = []
+    selection_for_stop = {sid: sid for sid in stop_ids}
+    for bin_id in bin_ids:
+        if bin_id in manual_ids and any(s.bin_id == bin_id for kind, s in found.values() if kind == STOP_TYPE_BIN):
+            raise ExtraCollectionError("The same bin was selected twice. Select it only once.")
+        bin_obj = master_bins.get(bin_id)
+        cp = Collection_point.objects.filter(unique_id=getattr(bin_obj, 'collection_point_id', None)).first()
+        if bin_obj is None or cp is None or bin_obj.company_id != target.company_id or bin_obj.project_id != target.project_id:
+            raise ExtraCollectionError("A selected bin is unavailable in this project.")
+        reason, current = manual.bin_state(bin_obj, cp, target, context_trips, context_stops, events, reviewed_by, allow_other_supervisors)
+        if reason:
+            raise ExtraCollectionError(f"{cp.cp_name} · {bin_obj.bin_name}: {reason}")
+        if bin_id in manual_ids:
+            if current:
+                if current.unique_id not in found:
+                    stop_ids.append(current.unique_id)
+                    found[current.unique_id] = (STOP_TYPE_BIN, current)
+                selection_for_stop[current.unique_id] = 'bin:'+bin_id
+            else:
+                new_bins.append((bin_obj, cp))
+        elif current is None or current.unique_id not in found:
+            raise ExtraCollectionError("A selected bin changed assignments. Refresh the list.")
+
     moved = []
     sequence = _next_sequence(target)
+    for bin_obj, cp in new_bins:
+        stub = SimpleNamespace(collection_point_id=cp.unique_id, bin_id=bin_obj.unique_id,
+                               zone_id=cp.zone_id, ward_id=(cp.get_ward_ids() or [None])[0], panchayat_id=cp.panchayat_id)
+        new_stop = _copy_bin(stub, target, sequence)
+        sequence += 1
+        moved.append(dict(stop_type=STOP_TYPE_BIN, name=cp.cp_name+' · '+bin_obj.bin_name,
+                          source_stop_id=None, source_assignment_id=None, source_vehicle_no=None,
+                          new_stop_id=new_stop.unique_id, selection_id='bin:'+bin_obj.unique_id,
+                          origin='unassigned', assigned_by_id=getattr(reviewed_by, 'staff_unique_id', None),
+                          assigned_at=timezone.now().isoformat(), target_vehicle_no=_vehicle_no(target), review_remarks=remarks))
     for stop_id in stop_ids:
         stop_type, _ = found[stop_id]
         model = DailyTripCollectionPoint if stop_type == STOP_TYPE_BIN else DailyTripHouseholdCollection
@@ -776,6 +858,14 @@ def _assign_stops(request, *, reviewed_by, stop_ids, remarks):
             "source_assignment_id": source.unique_id,
             "source_vehicle_no": _vehicle_no(source),
             "new_stop_id": new_stop.unique_id,
+            "selection_id": selection_for_stop[stop_id],
+            "origin": "transfer",
+            "assigned_by_id": getattr(reviewed_by, "staff_unique_id", None),
+            "assigned_at": now.isoformat(),
+            "previous_status": stop.status,
+            "previous_reason": stop.status_reason,
+            "target_vehicle_no": _vehicle_no(target),
+            "review_remarks": remarks,
         })
 
     request.mark_reviewed(
@@ -806,6 +896,8 @@ def _assign_stops(request, *, reviewed_by, stop_ids, remarks):
     target_crew_ids = {staff.staff_unique_id for staff in _crew_of(target)}
     by_source = {}
     for item in moved:
+        if not item["source_assignment_id"]:
+            continue
         by_source.setdefault(item["source_assignment_id"], []).append(item)
     for source_id, items in by_source.items():
         source = trips[source_id]

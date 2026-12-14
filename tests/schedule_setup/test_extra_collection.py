@@ -239,6 +239,7 @@ def test_same_crew_on_both_trips_gets_only_the_added_notice(world, staff_templat
         status=DailyTripCollectionPoint.STATUS_PENDING,
         company_id=world["trip2"].company_id, project_id=world["trip2"].project_id,
     )
+    DailyTripCollectionPoint.objects.filter(pk=world["far"].pk).update(is_deleted=True)
     request = _raise(world)
     service.assign_stops(
         request, reviewed_by=world["supervisor"],
