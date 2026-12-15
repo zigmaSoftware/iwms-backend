@@ -18,11 +18,13 @@ from app.serializers.operator_mobile.scan_serializers import (
 )
 from app.viewsets.operator_mobile.helpers import (
     OperatorFlowError,
+    _staff_owns_assignment,
     build_scan_context,
     lock_stop_for_write,
     progress_payload,
     require_trip_started,
     resolve_operator_staff,
+    resolve_bin_from_qr,
     serialize_assignment_brief,
     serialize_bin_brief,
     serialize_cp_brief,
@@ -44,6 +46,26 @@ class ScanBinViewSet(ActionAuditMixin, viewsets.ViewSet):
 
         try:
             operator = resolve_operator_staff(request.user)
+            submission_id = payload.get("client_submission_id")
+            if submission_id:
+                saved = BinCollectionEvent.objects.filter(
+                    client_submission_id=submission_id, is_deleted=False,
+                ).first()
+                if saved:
+                    assignment = DailyTripAssignment.objects.filter(
+                        unique_id=saved.trip_assignment_id, is_deleted=False,
+                    ).first()
+                    if not assignment or not _staff_owns_assignment(assignment, operator):
+                        return Response({"code": "TRIP_NOT_YOURS", "detail": "This submission is not on your trip."}, status=403)
+                    bin_obj = resolve_bin_from_qr(payload["bin_qr"])
+                    if saved.bin_id != bin_obj.unique_id:
+                        return Response({"code": "SUBMISSION_ID_REUSED", "detail": "This submission ID belongs to another bin."}, status=409)
+                    stop = DailyTripCollectionPoint.objects.filter(
+                        unique_id=saved.trip_collection_point_id, is_deleted=False,
+                    ).first()
+                    if stop is None:
+                        return Response({"code": "STOP_NOT_FOUND", "detail": "The saved stop is no longer available."}, status=409)
+                    return self._receipt(request, assignment, stop, bin_obj, saved, already_saved=True)
             ctx = build_scan_context(payload["bin_qr"], operator)
         except OperatorFlowError as exc:
             return Response(
@@ -121,6 +143,7 @@ class ScanBinViewSet(ActionAuditMixin, viewsets.ViewSet):
                     status_reason=status_reason,
                     evidence_image=payload.get("evidence_image"),
                     after_image=payload.get("after_image"),
+                    client_submission_id=submission_id,
                 )
 
                 ctx.assignment.refresh_from_db()
@@ -135,30 +158,27 @@ class ScanBinViewSet(ActionAuditMixin, viewsets.ViewSet):
 
         ctx.trip_cp.refresh_from_db()
 
-        return Response(
-            {
-                "bin": serialize_bin_brief(ctx.bin, request=request),
-                "collection_point": serialize_cp_brief(ctx.bin.collection_point_id),
-                "trip_collection_point": serialize_trip_cp_brief(ctx.trip_cp),
-                "assignment": serialize_assignment_brief(ctx.assignment),
-                "trip_progress": progress,
-                "event": {
-                    "unique_id": event.unique_id,
-                    "event_at": event.created_at.isoformat(),
-                    "event_type": event.status,
-                    "collection_time": event.collection_time.isoformat() if event.collection_time else None,
-                    "collected_weight_kg": str(event.collected_weight_kg),
-                    "status_reason": event.status_reason,
-                    "evidence_image_url": request.build_absolute_uri(
-                        event.status_evidence_image.url
-                    ) if event.status_evidence_image else None,
-                    "after_image_url": request.build_absolute_uri(
-                        event.after_image.url
-                    ) if event.after_image else None,
-                },
+        return self._receipt(request, ctx.assignment, ctx.trip_cp, ctx.bin, event)
+
+    def _receipt(self, request, assignment, stop, bin_obj, event, already_saved=False):
+        return Response({
+            "bin": serialize_bin_brief(bin_obj, request=request),
+            "collection_point": serialize_cp_brief(bin_obj.collection_point_id),
+            "trip_collection_point": serialize_trip_cp_brief(stop),
+            "assignment": serialize_assignment_brief(assignment),
+            "trip_progress": progress_payload(assignment),
+            "already_saved": already_saved,
+            "event": {
+                "unique_id": event.unique_id,
+                "event_at": event.created_at.isoformat(),
+                "event_type": event.status,
+                "collection_time": event.collection_time.isoformat() if event.collection_time else None,
+                "collected_weight_kg": str(event.collected_weight_kg) if event.collected_weight_kg is not None else None,
+                "status_reason": event.status_reason,
+                "evidence_image_url": request.build_absolute_uri(event.status_evidence_image.url) if event.status_evidence_image else None,
+                "after_image_url": request.build_absolute_uri(event.after_image.url) if event.after_image else None,
             },
-            status=status.HTTP_201_CREATED,
-        )
+        }, status=status.HTTP_200_OK if already_saved else status.HTTP_201_CREATED)
 
     def _create_event(
         self,
@@ -173,6 +193,7 @@ class ScanBinViewSet(ActionAuditMixin, viewsets.ViewSet):
         status_reason,
         evidence_image,
         after_image=None,
+        client_submission_id=None,
     ):
         event_notes = notes
         if action != ScanBinRequestSerializer.ACTION_COLLECT and not event_notes:
@@ -200,6 +221,7 @@ class ScanBinViewSet(ActionAuditMixin, viewsets.ViewSet):
             notes=event_notes,
             status_evidence_image=evidence_image,
             after_image=after_image,
+            client_submission_id=client_submission_id,
         )
 
     def _upsert_trip_log(self, assignment: DailyTripAssignment, operator):

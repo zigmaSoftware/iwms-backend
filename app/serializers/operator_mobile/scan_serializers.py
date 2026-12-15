@@ -26,6 +26,8 @@ class ScanBinRequestSerializer(serializers.Serializer):
         default=ACTION_COLLECT,
         required=False,
     )
+    client_submission_id = serializers.CharField(max_length=80, required=False, allow_blank=False)
+    proof_version = serializers.ChoiceField(choices=["2"], required=False)
     weight_kg = serializers.DecimalField(
         max_digits=10,
         decimal_places=2,
@@ -73,6 +75,16 @@ class ScanBinRequestSerializer(serializers.Serializer):
                 errors["latitude"] = "Capture latitude is required."
             if attrs.get("longitude") is None:
                 errors["longitude"] = "Capture longitude is required."
+            if errors:
+                raise serializers.ValidationError(errors)
+        if action == self.ACTION_COLLECT and attrs.get("proof_version") == "2":
+            errors = {}
+            if not attrs.get("evidence_image"):
+                errors["evidence_image"] = "Capture the bin before collection."
+            if not attrs.get("after_image"):
+                errors["after_image"] = "Capture the emptied bin after collection."
+            if attrs.get("latitude") is None or attrs.get("longitude") is None:
+                errors["location"] = "A GPS fix is required for collection proof."
             if errors:
                 raise serializers.ValidationError(errors)
         if action != self.ACTION_COLLECT:

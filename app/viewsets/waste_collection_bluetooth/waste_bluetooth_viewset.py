@@ -70,6 +70,7 @@ class WasteCollectionBluetoothViewSet(ActionAuditMixin, viewsets.ViewSet):
         )
         from app.viewsets.operator_mobile.helpers import (
             OperatorFlowError,
+            _staff_owns_assignment,
             find_active_assignment_for_operator,
             lock_stop_for_write,
             require_trip_started,
@@ -158,8 +159,15 @@ class WasteCollectionBluetoothViewSet(ActionAuditMixin, viewsets.ViewSet):
                 assignment = DailyTripAssignment.objects.filter(
                     unique_id=assignment_id, is_deleted=False
                 ).first()
+                if assignment is None:
+                    return Response({
+                        "status": "error", "code": "ASSIGNMENT_NOT_FOUND",
+                        "message": "This trip is no longer available. Refresh the trip before submitting.",
+                    }, status=404)
             if assignment is None:
                 assignment = find_active_assignment_for_operator(staff)
+            if not _staff_owns_assignment(assignment, staff):
+                raise OperatorFlowError("TRIP_NOT_YOURS", "This trip is not assigned to you.", http_status=403)
             require_trip_started(assignment)
         except OperatorFlowError as exc:
             return Response(
@@ -249,7 +257,8 @@ class WasteCollectionBluetoothViewSet(ActionAuditMixin, viewsets.ViewSet):
     def insert_waste_sub(self, request):
         from app.viewsets.operator_mobile.helpers import (
             OperatorFlowError,
-            find_active_assignment_for_operator,
+            _staff_owns_assignment,
+            find_assignments_for_operator_today,
             resolve_customer_from_id,
             resolve_operator_staff,
             validate_customer_against_assignment,
@@ -278,17 +287,36 @@ class WasteCollectionBluetoothViewSet(ActionAuditMixin, viewsets.ViewSet):
         # capturing every photo and only being refused at submit. Skipped when
         # the caller sends no customer_id (older callers finalize by
         # screen_unique_id alone and are validated at finalize).
+        assignment = None
         if customer_id:
             try:
                 staff = resolve_operator_staff(request.user)
+                customer_obj = resolve_customer_from_id(customer_id)
                 assignment = None
                 if assignment_id:
                     assignment = DailyTripAssignment.objects.filter(
                         unique_id=assignment_id, is_deleted=False
                     ).first()
-                if assignment is None:
-                    assignment = find_active_assignment_for_operator(staff)
-                customer_obj = resolve_customer_from_id(customer_id)
+                    if assignment is None:
+                        return Response({
+                            "status": "error", "code": "ASSIGNMENT_NOT_FOUND",
+                            "message": "This trip is no longer available. Refresh the trip before saving.",
+                        }, status=404)
+                else:
+                    from app.models.core_modules.daily_operations.daily_trip_household_collection import DailyTripHouseholdCollection
+                    matching = [candidate for candidate in find_assignments_for_operator_today(staff)
+                                if DailyTripHouseholdCollection.objects.filter(
+                                    trip_assignment_id=candidate.unique_id,
+                                    customer_id=customer_obj.unique_id, is_deleted=False,
+                                ).exists()]
+                    if len(matching) != 1:
+                        return Response({
+                            "status": "error", "code": "ASSIGNMENT_AMBIGUOUS",
+                            "message": "The trip for this visit cannot be identified safely. Refresh the trip before saving.",
+                        }, status=409)
+                    assignment = matching[0]
+                if not _staff_owns_assignment(assignment, staff):
+                    raise OperatorFlowError("TRIP_NOT_YOURS", "This trip is not assigned to you.", http_status=403)
                 validate_customer_against_assignment(customer_obj, assignment)
             except OperatorFlowError as exc:
                 return Response(
@@ -296,24 +324,33 @@ class WasteCollectionBluetoothViewSet(ActionAuditMixin, viewsets.ViewSet):
                     status=exc.http_status,
                 )
 
-        image_path = upload_image(image)
+        # An uncertain mobile response may replay the same photo/weight.
+        # Return its first receipt instead of adding a duplicate sub-row and
+        # double-counting the household at finalization.
+        with transaction.atomic():
+            if assignment is not None:
+                DailyTripAssignment.objects.select_for_update().get(pk=assignment.pk)
+            existing_sub = WasteCollectionSub.objects.filter(
+                screen_unique_id=screen_id, customer_id=customer_id,
+                waste_type_id=waste_type, is_deleted=False,
+            ).order_by("date_time").first()
+            if existing_sub:
+                if Decimal(str(existing_sub.weight)) != Decimal(str(weight or 0)):
+                    return Response({
+                        "status": "error", "code": "SUBMISSION_CONFLICT",
+                        "message": "A different weight is already saved for this waste type. Refresh the visit before changing it.",
+                    }, status=409)
+                return Response({
+                    "status": "success", "unique_id": existing_sub.unique_id,
+                    "already_saved": True,
+                })
 
-        # ORM insert (was raw SQL against the non-existent table
-        # `waste_collection_sub` — the real Django-managed table is
-        # `app_wastecollectionsub`, via the WasteCollectionSub model).
-        # `unique_id` is left to the model's own default (generate_unique_id
-        # is still imported for update_waste_sub's response payload usage
-        # elsewhere, but insert no longer needs the raw "wcs" prefix version
-        # since the model already generates "wcs-...").
-        row = WasteCollectionSub.objects.create(
-            screen_unique_id=screen_id,
-            customer_id=customer_id,
-            waste_type_id=waste_type,
-            image=image_path,
-            weight=weight or 0,
-            latitude=latitude,
-            longitude=longitude,
-        )
+            image_path = upload_image(image)
+            row = WasteCollectionSub.objects.create(
+                screen_unique_id=screen_id, customer_id=customer_id,
+                waste_type_id=waste_type, image=image_path,
+                weight=weight or 0, latitude=latitude, longitude=longitude,
+            )
 
         return Response({
             "status": "success",
@@ -421,7 +458,8 @@ class WasteCollectionBluetoothViewSet(ActionAuditMixin, viewsets.ViewSet):
     def finalize_waste_collection(self, request):
         from app.viewsets.operator_mobile.helpers import (
             OperatorFlowError,
-            find_active_assignment_for_operator,
+            _staff_owns_assignment,
+            find_assignments_for_operator_today,
             resolve_customer_from_id,
             resolve_operator_staff,
             validate_customer_against_assignment,
@@ -440,19 +478,40 @@ class WasteCollectionBluetoothViewSet(ActionAuditMixin, viewsets.ViewSet):
         # written. Without this the endpoint happily created a WasteCollection
         # for any customer_id/assignment_id pair the app sent, so scanning a
         # household from another trip (or another project) collected it
-        # without complaint. `assignment_id` stays optional: when the app
-        # omits it we fall back to the caller's active trip and validate
-        # against that, rather than skipping the check entirely.
+        # without complaint. Older callers may omit assignment_id, in which
+        # case we infer only an unambiguous matching trip.
         try:
             staff = resolve_operator_staff(request.user)
+            customer_obj = resolve_customer_from_id(customer_id)
             assignment = None
             if assignment_id:
                 assignment = DailyTripAssignment.objects.filter(
                     unique_id=assignment_id, is_deleted=False
                 ).first()
-            if assignment is None:
-                assignment = find_active_assignment_for_operator(staff)
-            customer_obj = resolve_customer_from_id(customer_id)
+                if assignment is None:
+                    return Response({
+                        "status": "error", "code": "ASSIGNMENT_NOT_FOUND",
+                        "message": "This trip is no longer available. Refresh the trip before submitting.",
+                    }, status=404)
+            else:
+                # Older app queues did not store assignment_id. Only infer a
+                # trip when this customer is on exactly one of today's trips;
+                # choosing the generic active trip can attach a replay to the
+                # wrong route when a driver has several assignments.
+                from app.models.core_modules.daily_operations.daily_trip_household_collection import DailyTripHouseholdCollection
+                matching = [candidate for candidate in find_assignments_for_operator_today(staff)
+                            if DailyTripHouseholdCollection.objects.filter(
+                                trip_assignment_id=candidate.unique_id,
+                                customer_id=customer_obj.unique_id, is_deleted=False,
+                            ).exists()]
+                if len(matching) != 1:
+                    return Response({
+                        "status": "error", "code": "ASSIGNMENT_AMBIGUOUS",
+                        "message": "The trip for this saved visit cannot be identified safely. Please ask your supervisor to review it.",
+                    }, status=409)
+                assignment = matching[0]
+            if not _staff_owns_assignment(assignment, staff):
+                raise OperatorFlowError("TRIP_NOT_YOURS", "This trip is not assigned to you.", http_status=403)
             validate_customer_against_assignment(customer_obj, assignment)
         except OperatorFlowError as exc:
             return Response(
@@ -471,57 +530,86 @@ class WasteCollectionBluetoothViewSet(ActionAuditMixin, viewsets.ViewSet):
         if float(total) <= 0:
             return Response({"status": "error", "message": "No waste records found"})
 
-        now = timezone.now()
-        main = WasteCollectionMain.objects.create(
-            screen_unique_id=screen_id,
-            collected_time=now,
-            created=now,
-            total_waste_collected=total,
-            entry_type=entry_type,
-            customer_id=customer_id,
-        )
+        from app.models.core_modules.daily_operations.daily_trip_household_collection import DailyTripHouseholdCollection
 
-        sub_rows.update(form_unique_id=main.unique_id)
+        # A receipt means the legacy row AND the trip stop were committed.
+        # Locking the assignment also serializes retries of this visit ID.
+        try:
+            with transaction.atomic():
+                DailyTripAssignment.objects.select_for_update().get(pk=assignment.pk)
+                existing = WasteCollectionMain.objects.filter(
+                    screen_unique_id=screen_id, customer_id=customer_id,
+                    is_deleted=False,
+                ).order_by("created").first()
+                if existing:
+                    from app.models.core_modules.daily_operations.daily_trip_log import DailyTripLog
+                    stop = DailyTripHouseholdCollection.objects.filter(
+                        trip_assignment_id=assignment_id,
+                        customer_id=customer_obj.unique_id,
+                        is_deleted=False,
+                    ).first()
+                    log = DailyTripLog.objects.filter(
+                        trip_assignment_id=assignment_id, is_deleted=False,
+                    ).first()
+                    if not stop or not stop.is_collected or log is None:
+                        return Response({
+                            "status": "error", "code": "COLLECTION_NEEDS_RECONCILIATION",
+                            "message": "This visit was saved but its trip status needs review. Please contact your supervisor.",
+                        }, status=409)
+                    return Response({
+                        "status": "success", "main_unique_id": existing.unique_id,
+                        "total_weight": existing.total_waste_collected,
+                        "collected_time": existing.collected_time,
+                        "household_sync": "synced", "already_saved": True,
+                    })
 
-        # Mirror this finalize into the real WasteCollection model, scoped to
-        # the trip assignment the driver was actually working. Without this,
-        # a finalize here only ever wrote to the legacy
-        # WasteCollectionMain/Sub tables — which nothing else in the system
-        # reads — so a household stop's card in the app never showed as
-        # collected, no weight ever reached DailyTripHouseholdCollection or
-        # the trip's DailyTripLog, and panchayat-level waste reports (which
-        # read WasteCollection) silently missed every collection made this
-        # way. Creating a WasteCollection row here fires
-        # sync_household_collection_on_waste_save (see
-        # app/signals/trip_plan_signals.py), which does all of that —
-        # marking the stop Collected with this weight, and rolling it into
-        # the trip log — the same as the properly-wired
-        # schedule-operations/wastecollections/ API path.
-        household_note = self._sync_to_household_collection(
-            customer_id=customer_id,
-            assignment_id=assignment_id,
-            sub_rows=sub_rows,
-            total=total,
-        )
+                now = timezone.now()
+                main = WasteCollectionMain.objects.create(
+                    screen_unique_id=screen_id, collected_time=now, created=now,
+                    total_waste_collected=total, entry_type=entry_type,
+                    customer_id=customer_id, company_id=assignment.company_id,
+                    project_id=assignment.project_id,
+                )
+                sub_rows.update(form_unique_id=main.unique_id)
+                self._sync_to_household_collection(
+                    customer_id=customer_id, assignment_id=assignment_id,
+                    sub_rows=sub_rows, total=total,
+                )
+                stop = DailyTripHouseholdCollection.objects.filter(
+                    trip_assignment_id=assignment_id,
+                    customer_id=customer_obj.unique_id,
+                    is_deleted=False,
+                ).first()
+                if not stop or not stop.is_collected:
+                    raise RuntimeError("Household trip stop did not synchronize")
+                from app.models.core_modules.daily_operations.daily_trip_log import DailyTripLog
+                log = DailyTripLog.objects.filter(
+                    trip_assignment_id=assignment_id, is_deleted=False,
+                ).first()
+                expected = DailyTripHouseholdCollection.objects.filter(
+                    trip_assignment_id=assignment_id, is_deleted=False,
+                ).aggregate(total=Sum("collected_weight_kg"))["total"] or Decimal("0")
+                if (log is None or log.household_collected_weight_kg is None
+                        or Decimal(str(log.household_collected_weight_kg)) != Decimal(str(expected))):
+                    raise RuntimeError("Household trip log did not synchronize")
+        except Exception:
+            return Response({
+                "status": "error", "code": "COLLECTION_SYNC_FAILED",
+                "message": "Collection could not be confirmed. Your photos and weights are still on this screen; please retry.",
+            }, status=503)
 
         return Response({
             "status": "success",
             "main_unique_id": main.unique_id,
             "total_weight": float(total),
             "collected_time": now,
-            "household_sync": household_note,
+            "household_sync": "synced",
         })
 
     def _sync_to_household_collection(self, *, customer_id, assignment_id, sub_rows, total):
-        """Best-effort bridge from the legacy sub/main tables into the real
-        WasteCollection model — see the call site's comment for why this
-        exists. Returns a short status string for the response payload
-        (never raises: a driver's collection must not be lost over a
-        secondary-sync failure once the legacy rows above are already
-        committed).
-        """
+        """Mirror the legacy visit into the trip within the caller's transaction."""
         if not assignment_id:
-            return "skipped: no assignment_id"
+            raise ValueError("assignment_id is required")
 
         try:
             customer = CustomerCreation.objects.filter(
@@ -529,13 +617,13 @@ class WasteCollectionBluetoothViewSet(ActionAuditMixin, viewsets.ViewSet):
                 is_deleted=False,
             ).first()
             if customer is None:
-                return "skipped: customer not found"
+                raise ValueError("customer not found")
 
             assignment = DailyTripAssignment.objects.filter(
                 unique_id=assignment_id, is_deleted=False,
             ).first()
             if assignment is None:
-                return "skipped: assignment not found"
+                raise ValueError("assignment not found")
 
             # Split the summed weight across WasteCollection's fixed
             # wet/dry/mixed/sanitary columns by each sub-row's waste-type
@@ -574,7 +662,7 @@ class WasteCollectionBluetoothViewSet(ActionAuditMixin, viewsets.ViewSet):
                 .first()
             )
 
-            WasteCollection.objects.create(
+            collection = WasteCollection(
                 customer_id=customer.unique_id,
                 trip_assignment_id=assignment.unique_id,
                 image=proof_image,
@@ -604,9 +692,14 @@ class WasteCollectionBluetoothViewSet(ActionAuditMixin, viewsets.ViewSet):
                 # DailyTripHouseholdCollection stop Collected and syncs the
                 # trip's DailyTripLog automatically.
             )
+            # The legacy and trip writes commit together. Delay the customer
+            # message until that transaction succeeds, so a rollback cannot
+            # announce a collection the supervisor cannot see.
+            collection._defer_customer_push = True
+            collection.save()
             return "synced"
-        except Exception as exc:  # noqa: BLE001 — best-effort, see docstring
-            return f"failed: {exc}"
+        except Exception:
+            raise
 
     # ----------------- UPDATE WASTE SUB -----------------
     @action(detail=False, methods=["post"], url_path="update-waste-sub")

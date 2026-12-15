@@ -35,6 +35,7 @@ class BinCollectionEvent(BaseMaster):
 
     trip_assignment_id = models.CharField(max_length=50, null=True, blank=True)
     trip_collection_point_id = models.CharField(max_length=30, null=True, blank=True)
+    client_submission_id = models.CharField(max_length=80, null=True, blank=True, unique=True)
 
     collection_point_id = models.CharField(max_length=30, null=True, blank=True)
     bin_id = models.CharField(max_length=30, null=True, blank=True)
