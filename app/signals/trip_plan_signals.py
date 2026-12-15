@@ -351,20 +351,25 @@ def sync_household_collection_on_waste_save(sender, instance, **kwargs):
             # Notify only on the transition to Collected. Saving remarks or
             # correcting a weight later must not send the customer duplicates.
             from app.services.push_notification_service import send_push_to_customer
-            send_push_to_customer(
-                instance.customer,
-                "Waste collected",
-                _describe_waste_collection(instance),
-                data={
-                    "event": "household_collected",
-                    "trip_assignment_id": str(instance.trip_assignment_id),
-                    "wet_waste": instance.wet_waste,
-                    "dry_waste": instance.dry_waste,
-                    "mixed_waste": instance.mixed_waste,
-                    "sanitary_waste": instance.sanitary_waste,
-                    "total_quantity": instance.total_quantity,
-                },
-            )
+            customer = instance.customer
+            message = _describe_waste_collection(instance)
+            payload = {
+                "event": "household_collected",
+                "trip_assignment_id": str(instance.trip_assignment_id),
+                "wet_waste": instance.wet_waste,
+                "dry_waste": instance.dry_waste,
+                "mixed_waste": instance.mixed_waste,
+                "sanitary_waste": instance.sanitary_waste,
+                "total_quantity": instance.total_quantity,
+            }
+            if getattr(instance, "_defer_customer_push", False):
+                from django.db import transaction
+                transaction.on_commit(
+                    lambda: send_push_to_customer(customer, "Waste collected", message, data=payload),
+                    robust=True,
+                )
+            else:
+                send_push_to_customer(customer, "Waste collected", message, data=payload)
     elif instance.status in (
         WasteCollection.STATUS_NOT_AVAILABLE,
         WasteCollection.STATUS_COLLECT_LATER,
