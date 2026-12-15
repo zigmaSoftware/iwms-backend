@@ -13,12 +13,21 @@ from app.models.core_modules.daily_operations.daily_trip_collection_point import
 from app.models.core_modules.daily_operations.daily_trip_log import DailyTripLog
 from app.models.core_modules.daily_operations.bin_collection_event import BinCollectionEvent
 from app.viewsets.operator_mobile import scan_bin_viewset as module
+from app.serializers.operator_mobile.scan_serializers import ScanBinRequestSerializer
 
 
 def photo(name):
     buf = io.BytesIO()
     Image.new('RGB', (20, 20), 'green').save(buf, format='JPEG')
     return SimpleUploadedFile(name, buf.getvalue(), content_type='image/jpeg')
+
+
+def test_new_bin_proof_contract_rejects_missing_photos_and_location():
+    serializer = ScanBinRequestSerializer(data={
+        'bin_qr': 'BIN-TEST', 'action': 'collect', 'proof_version': '2',
+    })
+    assert not serializer.is_valid()
+    assert {'evidence_image', 'after_image', 'location'} <= set(serializer.errors)
 
 
 @pytest.mark.django_db
@@ -42,6 +51,7 @@ def test_final_bin_saves_photos_and_unverified_log(company, project, settings, t
     for name in ('serialize_bin_brief', 'serialize_cp_brief', 'serialize_trip_cp_brief', 'serialize_assignment_brief'):
         monkeypatch.setattr(module, name, lambda *args, **kwargs: {})
     data = {'bin_qr': 'BIN-TEST', 'action': 'collect',
+            'client_submission_id': 'scan-test-final-bin',
             'evidence_image': photo('before.jpg'), 'after_image': photo('after.jpg')}
     if weight is not None:
         data['weight_kg'] = weight
@@ -60,3 +70,13 @@ def test_final_bin_saves_photos_and_unverified_log(company, project, settings, t
     assert log.collected_weight_kg == Decimal(weight or '0')
     assignment.refresh_from_db()
     assert assignment.status == DailyTripAssignment.STATUS_IN_PROGRESS
+    monkeypatch.setattr(module, '_staff_owns_assignment', lambda assignment, staff: True)
+    monkeypatch.setattr(module, 'resolve_bin_from_qr', lambda qr: ctx.bin)
+    retry = APIRequestFactory().post('/api/v1/operator-mobile/scan-bin/', {
+        'bin_qr': 'BIN-TEST', 'client_submission_id': 'scan-test-final-bin',
+    }, format='multipart')
+    repeated = module.ScanBinViewSet.as_view({'post': 'create'}, permission_classes=[])(retry)
+    assert repeated.status_code == 200, repeated.data
+    assert repeated.data['already_saved'] is True
+    assert repeated.data['event']['unique_id'] == event.unique_id
+    assert BinCollectionEvent.objects.filter(trip_assignment_id=assignment.unique_id).count() == 1
